@@ -87,6 +87,54 @@ EOF
         print -rl -- "$@" > "$tmp_file" && mv -f "$tmp_file" "$cache_file"
     }
 
+    _run_refresh() {
+        if [[ "${MOTD_SYNC_REFRESH:-0}" == "1" ]]; then
+            "$@" </dev/null >/dev/null 2>&1 || true
+        elif [[ "${MOTD_NO_ASYNC:-0}" != "1" ]]; then
+            ("$@") </dev/null >/dev/null 2>&1 &!
+        fi
+    }
+
+    _refresh_apt_cache() {
+        local cache_file="$1" updates num_u="" num_s=""
+        updates=$(/usr/lib/update-notifier/apt-check 2>&1) || return 1
+        IFS=';' read -r num_u num_s <<< "$updates"
+        if [[ "$num_u" == <-> && "$num_s" == <-> ]]; then
+            _write_cache "$cache_file" "$num_u" "$num_s"
+        fi
+    }
+
+    _refresh_brew_cache() {
+        local cache_file="$1" brew_out num_outdated=0 line
+        brew_out=$(brew outdated --quiet 2>/dev/null) || return 1
+        if [[ -n "$brew_out" ]]; then
+            for line in "${(@f)brew_out}"; do
+                [[ -z "$line" ]] && continue
+                [[ "$line" == [A-Za-z0-9@._+/-]* ]] || return 1
+                (( num_outdated++ ))
+            done
+        fi
+        _write_cache "$cache_file" "$num_outdated"
+    }
+
+    _refresh_mise_cache() {
+        local cache_file="$1" mise_out ver_out num_outdated=0 self_update=0 line
+        mise_out=$(mise outdated --no-header 2>/dev/null) || return 1
+        ver_out=$(mise version 2>&1) || return 1
+        [[ "$ver_out" == *[0-9]* ]] || return 1
+        if [[ -n "$mise_out" ]]; then
+            for line in "${(@f)mise_out}"; do
+                [[ -z "$line" ]] && continue
+                [[ "$line" == [[:alnum:]_:@./-]* ]] || return 1
+                (( num_outdated++ ))
+            done
+        fi
+        if [[ "$ver_out" == *available* ]]; then
+            self_update=1
+        fi
+        _write_cache "$cache_file" "$num_outdated" "$self_update"
+    }
+
     _get_mem_info() {
         if [[ "$OSTYPE" == linux* ]] && (( $+commands[free] )); then
             free -h | awk 'NR==2{printf "%s/%s", $3, $2}'
@@ -130,15 +178,8 @@ EOF
                     print -r -- "${fg_bold[yellow]}${num_updates} updates, ${num_security} security updates${reset_color}"
                 fi
             fi
-            if [[ "${MOTD_NO_ASYNC:-0}" != "1" ]] && _cache_is_stale "$cache_file"; then
-                (
-                    local updates num_u num_s
-                    updates=$(/usr/lib/update-notifier/apt-check 2>&1) || true
-                    IFS=';' read -r num_u num_s <<< "$updates"
-                    [[ "$num_u" == <-> ]] || num_u=0
-                    [[ "$num_s" == <-> ]] || num_s=0
-                    _write_cache "$cache_file" "$num_u" "$num_s"
-                ) </dev/null >/dev/null 2>&1 &!
+            if _cache_is_stale "$cache_file"; then
+                _run_refresh _refresh_apt_cache "$cache_file"
             fi
         elif [[ "$OSTYPE" == darwin* ]] && (( $+commands[brew] )); then
             local cache_file="${motd_cache_dir}/brew_status"
@@ -149,13 +190,8 @@ EOF
                     print -r -- "${fg_bold[yellow]}${num_outdated} packages can be updated${reset_color}"
                 fi
             fi
-            if [[ "${MOTD_NO_ASYNC:-0}" != "1" ]] && _cache_is_stale "$cache_file"; then
-                (
-                    local num_outdated
-                    num_outdated=$(brew outdated --quiet 2>/dev/null | grep -c . || true)
-                    [[ "$num_outdated" == <-> ]] || num_outdated=0
-                    _write_cache "$cache_file" "$num_outdated"
-                ) </dev/null >/dev/null 2>&1 &!
+            if _cache_is_stale "$cache_file"; then
+                _run_refresh _refresh_brew_cache "$cache_file"
             fi
         fi
     }
@@ -183,16 +219,8 @@ EOF
             fi
         fi
 
-        if [[ "${MOTD_NO_ASYNC:-0}" != "1" ]] && _cache_is_stale "$cache_file"; then
-            (
-                local num_outdated self_update=0
-                num_outdated=$(mise outdated 2>/dev/null | grep -c . || true)
-                [[ "$num_outdated" == <-> ]] || num_outdated=0
-                if mise version 2>&1 | grep -q 'available'; then
-                    self_update=1
-                fi
-                _write_cache "$cache_file" "$num_outdated" "$self_update"
-            ) </dev/null >/dev/null 2>&1 &!
+        if _cache_is_stale "$cache_file"; then
+            _run_refresh _refresh_mise_cache "$cache_file"
         fi
     }
 
