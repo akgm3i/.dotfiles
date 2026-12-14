@@ -105,6 +105,7 @@ test_fresh_install() {
   local fake_dotpath="$TEST_DIR/dotpath1"
   mkdir -p "$fake_home"
   copy_repo_configs "$fake_dotpath"
+  printf 'export FRESH_SECRET=1\n' > "$fake_dotpath/zsh/95_secret.zsh"
 
   run_isolated "$fake_home" "$fake_dotpath" "$fake_dotpath/install.sh" --links-only >/dev/null
 
@@ -115,10 +116,23 @@ test_fresh_install() {
 
   assert_symlink_to "$fake_home/.config/gh/config.yml" "$fake_dotpath/gh/config.yml" "Test 1: gh/config.yml symlink"
   assert_symlink_to "$fake_home/.config/git/config" "$fake_dotpath/git/config" "Test 1: git/config symlink"
+  assert_symlink_to "$fake_home/.config/zsh/.zshenv" "$fake_dotpath/zsh/.zshenv" "Test 1: zsh/.zshenv symlink"
   assert_symlink_to "$fake_home/.config/zsh/.zshrc" "$fake_dotpath/zsh/.zshrc" "Test 1: zsh/.zshrc symlink"
   assert_symlink_to "$fake_home/.config/zsh/00_init.zsh" "$fake_dotpath/zsh/00_init.zsh" "Test 1: zsh/00_init.zsh symlink"
   assert_symlink_to "$fake_home/.zshenv" "$fake_dotpath/zsh/.zshenv" "Test 1: .zshenv symlink"
   assert_symlink_to "$fake_home/.bashrc" "$fake_dotpath/bash/.bashrc" "Test 1: .bashrc symlink"
+  assert_absent "$fake_home/.config/zsh/95_secret.zsh" "Test 1: 95_secret.zsh is not symlinked"
+
+  if command -v zsh >/dev/null 2>&1; then
+    local child_global_rcs
+    child_global_rcs="$(
+      env -u DOTPATH -u ZDOTDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_RUNTIME_DIR \
+        HOME="$fake_home" zsh -c 'zsh -c "[[ -o global_rcs ]] && printf on || printf off"'
+    )"
+    assert_eq "off" "$child_global_rcs" "Test 1: child zsh inherits no_global_rcs via ZDOTDIR/.zshenv"
+  else
+    printf 'SKIP: zsh is not installed\n'
+  fi
 }
 
 # --- Tests 2, 3, 4 on fake_home2 + fake_dotpath2 ---
@@ -135,6 +149,7 @@ test_migration_idempotency_and_uninstall() {
 
   printf 'token: secret123\n' > "$fake_dotpath2/gh/hosts.yml"
   printf 'export SECRET=1\n' > "$fake_dotpath2/zsh/work_secret.zsh"
+  printf 'export NUM_SECRET=42\n' > "$fake_dotpath2/zsh/90_secret.zsh"
 
   run_isolated "$fake_home2" "$fake_dotpath2" "$fake_dotpath2/install.sh" --links-only >/dev/null
 
@@ -157,6 +172,10 @@ test_migration_idempotency_and_uninstall() {
     "Test 2: work_secret.zsh migrated to ~/.config/zsh/work_secret.zsh"
   assert_absent "$fake_dotpath2/zsh/work_secret.zsh" "Test 2: work_secret.zsh removed from dotpath"
 
+  assert_regular_file_contains "$fake_home2/.config/zsh/90_secret.zsh" "export NUM_SECRET=42" \
+    "Test 2: 90_secret.zsh migrated as regular file to ~/.config/zsh/90_secret.zsh"
+  assert_absent "$fake_dotpath2/zsh/90_secret.zsh" "Test 2: 90_secret.zsh removed from dotpath"
+
   # Test 3: Idempotency & stale [0-9][0-9]_*.zsh cleanup
   printf '# temp\n' > "$fake_dotpath2/zsh/65_temp.zsh"
   run_isolated "$fake_home2" "$fake_dotpath2" "$fake_dotpath2/install.sh" --links-only >/dev/null
@@ -175,16 +194,77 @@ test_migration_idempotency_and_uninstall() {
     printf 'PASS: Test 3: no backup directory created during idempotent re-run\n'
   fi
 
-  # Test 4: Uninstall preserves unmanaged files
+  # Test 4: Uninstall preserves unmanaged files and unmanaged symlinks
+  printf '# external zsh\n' > "$TEST_DIR/external_79_mine.zsh"
+  printf '# external npmrc\n' > "$TEST_DIR/external_npmrc"
+  ln -s "$TEST_DIR/external_79_mine.zsh" "$fake_home2/.config/zsh/79_mine.zsh"
+  ln -snf "$TEST_DIR/external_npmrc" "$fake_home2/.config/npm/npmrc"
+
   run_isolated "$fake_home2" "$fake_dotpath2" env CI=true "$fake_dotpath2/uninstall.sh" >/dev/null
   assert_absent "$fake_home2/.config/gh/config.yml" "Test 4: gh/config.yml symlink removed"
+  assert_absent "$fake_home2/.config/zsh/.zshenv" "Test 4: zsh/.zshenv symlink removed"
   assert_absent "$fake_home2/.config/zsh/.zshrc" "Test 4: zsh/.zshrc symlink removed"
   assert_absent "$fake_home2/.zshenv" "Test 4: .zshenv symlink removed"
   assert_regular_file_contains "$fake_home2/.config/gh/hosts.yml" "token: secret123" \
     "Test 4: gh/hosts.yml preserved after uninstall"
   assert_regular_file_contains "$fake_home2/.config/zsh/work_secret.zsh" "export SECRET=1" \
     "Test 4: work_secret.zsh preserved after uninstall"
+  assert_regular_file_contains "$fake_home2/.config/zsh/90_secret.zsh" "export NUM_SECRET=42" \
+    "Test 4: 90_secret.zsh preserved after uninstall"
+  assert_symlink_to "$fake_home2/.config/zsh/79_mine.zsh" "$TEST_DIR/external_79_mine.zsh" \
+    "Test 4: unmanaged zsh symlink 79_mine.zsh preserved"
+  assert_symlink_to "$fake_home2/.config/npm/npmrc" "$TEST_DIR/external_npmrc" \
+    "Test 4: unmanaged npm/npmrc symlink preserved"
+}
+
+setup_mise_fixture() {
+  local home="$1"
+  local dotpath="$2"
+  mkdir -p "$home/.config/mise" "$home/.local/bin" "$home/.local/share/mise"
+  copy_repo_configs "$dotpath"
+
+  printf '# original user mise config\n' > "$home/.config/mise/config.toml"
+  printf '# local unmanaged mise config\n' > "$home/.config/mise/local.toml"
+  printf '#!/usr/bin/env sh\nexit 1\n' > "$home/.local/bin/mise"
+  chmod +x "$home/.local/bin/mise"
+  printf 'dummy\n' > "$home/.local/share/mise/dummy"
+}
+
+# --- Test 5: Mise preservation under normal uninstall and --purge-tools ---
+test_mise_uninstall() {
+  local fake_home3="$TEST_DIR/home3"
+  local fake_dotpath3="$TEST_DIR/dotpath3"
+  setup_mise_fixture "$fake_home3" "$fake_dotpath3"
+
+  run_isolated "$fake_home3" "$fake_dotpath3" "$fake_dotpath3/install.sh" --links-only >/dev/null
+  assert_symlink_to "$fake_home3/.config/mise/config.toml" "$fake_dotpath3/mise/config.toml" \
+    "Test 5: mise/config.toml linked before normal uninstall"
+
+  run_isolated "$fake_home3" "$fake_dotpath3" env CI=true "$fake_dotpath3/uninstall.sh" >/dev/null
+  assert_regular_file_contains "$fake_home3/.local/bin/mise" "$(printf '#!/usr/bin/env sh\nexit 1')" \
+    "Test 5: normal uninstall preserves ~/.local/bin/mise"
+  assert_regular_file_contains "$fake_home3/.local/share/mise/dummy" "dummy" \
+    "Test 5: normal uninstall preserves ~/.local/share/mise"
+  assert_regular_file_contains "$fake_home3/.config/mise/config.toml" "# original user mise config" \
+    "Test 5: normal uninstall restores original mise/config.toml"
+  assert_regular_file_contains "$fake_home3/.config/mise/local.toml" "# local unmanaged mise config" \
+    "Test 5: normal uninstall preserves mise/local.toml"
+
+  local fake_home4="$TEST_DIR/home4"
+  local fake_dotpath4="$TEST_DIR/dotpath4"
+  setup_mise_fixture "$fake_home4" "$fake_dotpath4"
+
+  run_isolated "$fake_home4" "$fake_dotpath4" "$fake_dotpath4/install.sh" --links-only >/dev/null
+  env -u DOTPATH -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_RUNTIME_DIR \
+    HOME="$fake_home4" CI=true "$fake_dotpath4/uninstall.sh" --purge-tools >/dev/null
+  assert_absent "$fake_home4/.local/bin/mise" "Test 5: --purge-tools removes ~/.local/bin/mise"
+  assert_absent "$fake_home4/.local/share/mise" "Test 5: --purge-tools removes ~/.local/share/mise"
+  assert_regular_file_contains "$fake_home4/.config/mise/config.toml" "# original user mise config" \
+    "Test 5: --purge-tools preserves restored mise/config.toml"
+  assert_regular_file_contains "$fake_home4/.config/mise/local.toml" "# local unmanaged mise config" \
+    "Test 5: --purge-tools preserves mise/local.toml"
 }
 
 test_fresh_install
 test_migration_idempotency_and_uninstall
+test_mise_uninstall

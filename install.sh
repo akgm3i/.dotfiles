@@ -46,7 +46,8 @@ backup_dir=""
 
 # --- Cleanup function for trap ---
 cleanup() {
-    if [ "$?" != "0" ]; then
+    local exit_code=$?
+    if [ "$exit_code" -ne 0 ]; then
         log_error "Installation failed."
         if [ -n "$backup_dir" ]; then
             log_info "Your original files were backed up to: $backup_dir"
@@ -135,7 +136,10 @@ check_dependencies() {
         fi
     elif [ "$os" = "Linux" ]; then
         if has apt-get; then
-            local apt_pkgs=(ca-certificates ${missing_commands[@]+"${missing_commands[@]}"})
+            local apt_pkgs=(ca-certificates)
+            if [ ${#missing_commands[@]} -gt 0 ]; then
+                apt_pkgs+=("${missing_commands[@]}")
+            fi
             if [ "$need_build_tools" -eq 1 ]; then
                 apt_pkgs+=(build-essential)
             fi
@@ -143,28 +147,40 @@ check_dependencies() {
             run_priv apt-get -qq update
             run_priv apt-get -qq install -y "${apt_pkgs[@]}"
         elif has dnf; then
-            local dnf_pkgs=(${missing_commands[@]+"${missing_commands[@]}"})
+            local dnf_pkgs=()
+            if [ ${#missing_commands[@]} -gt 0 ]; then
+                dnf_pkgs+=("${missing_commands[@]}")
+            fi
             if [ "$need_build_tools" -eq 1 ]; then
                 dnf_pkgs+=(gcc make)
             fi
             log_info "Installing ${dnf_pkgs[*]} with dnf..."
             run_priv dnf install -y "${dnf_pkgs[@]}"
         elif has pacman; then
-            local pacman_pkgs=(${missing_commands[@]+"${missing_commands[@]}"})
+            local pacman_pkgs=()
+            if [ ${#missing_commands[@]} -gt 0 ]; then
+                pacman_pkgs+=("${missing_commands[@]}")
+            fi
             if [ "$need_build_tools" -eq 1 ]; then
                 pacman_pkgs+=(base-devel)
             fi
             log_info "Installing ${pacman_pkgs[*]} with pacman..."
             run_priv pacman -Sy --noconfirm "${pacman_pkgs[@]}"
         elif has apk; then
-            local apk_pkgs=(${missing_commands[@]+"${missing_commands[@]}"})
+            local apk_pkgs=()
+            if [ ${#missing_commands[@]} -gt 0 ]; then
+                apk_pkgs+=("${missing_commands[@]}")
+            fi
             if [ "$need_build_tools" -eq 1 ]; then
                 apk_pkgs+=(build-base)
             fi
             log_info "Installing ${apk_pkgs[*]} with apk..."
             run_priv apk add --no-cache "${apk_pkgs[@]}"
         else
-            local missing_desc=(${missing_commands[@]+"${missing_commands[@]}"})
+            local missing_desc=()
+            if [ ${#missing_commands[@]} -gt 0 ]; then
+                missing_desc+=("${missing_commands[@]}")
+            fi
             if [ "$need_build_tools" -eq 1 ]; then
                 missing_desc+=(cc make)
             fi
@@ -189,7 +205,9 @@ backup_path_item() {
     local dest="$1"
     ensure_backup_dir
     log_info "Backing up existing file: $dest"
-    local backup_path="$backup_dir/$(dirname "${dest#$HOME/}")"
+    local rel_dest="${dest#"$HOME/"}"
+    local backup_path
+    backup_path="$backup_dir/$(dirname "$rel_dest")"
     mkdir -p "$backup_path"
     if ! mv "$dest" "$backup_path/"; then
         log_error "Failed to back up $dest. Aborting."
@@ -213,6 +231,9 @@ is_managed_repo_entry() {
 
     if [ "$dir_name" = "zsh" ]; then
         case "$base_name" in
+            *secret*.zsh)
+                return 1
+                ;;
             [0-9][0-9]_*.zsh)
                 return 0
                 ;;
@@ -344,6 +365,7 @@ create_symlinks() {
         "$DOTPATH/npm/npmrc:$XDG_CONFIG_HOME/npm/npmrc"
         "$DOTPATH/sheldon/plugins.toml:$XDG_CONFIG_HOME/sheldon/plugins.toml"
         "$DOTPATH/zsh/.zshenv:$HOME/.zshenv"
+        "$DOTPATH/zsh/.zshenv:$XDG_CONFIG_HOME/zsh/.zshenv"
         "$DOTPATH/zsh/.zshrc:$XDG_CONFIG_HOME/zsh/.zshrc"
         "$DOTPATH/bash/.bashrc:$HOME/.bashrc"
         "$DOTPATH/bash/.bash_profile:$HOME/.bash_profile"
@@ -351,6 +373,9 @@ create_symlinks() {
 
     local zfile
     for zfile in "$DOTPATH/zsh"/[0-9][0-9]_*.zsh; do
+        case "$(basename "$zfile")" in
+            *secret*.zsh) continue ;;
+        esac
         symlinks+=("$zfile:$XDG_CONFIG_HOME/zsh/$(basename "$zfile")")
     done
 
