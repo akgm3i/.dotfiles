@@ -35,8 +35,8 @@ if [[ -r "${DOTPATH}/shell/env.sh" ]]; then
 fi
 
 # Zsh-specific directories and history configuration.
-export ZDOTDIR=${XDG_CONFIG_HOME}/zsh
-export HISTFILE=${XDG_STATE_HOME}/zsh/history
+export ZDOTDIR=${XDG_CONFIG_HOME:-$HOME/.config}/zsh
+export HISTFILE=${XDG_STATE_HOME:-$HOME/.local/state}/zsh/history
 export HISTSIZE=10000
 export SAVEHIST=1000000
 export LISTMAX=50
@@ -44,6 +44,8 @@ export LISTMAX=50
 if [[ ${UID} -eq 0 ]]; then
     unset HISTFILE
     export SAVEHIST=0
+else
+    [[ -d "${HISTFILE:h}" ]] || mkdir -p "${HISTFILE:h}"
 fi
 
 # Spell correction configuration.
