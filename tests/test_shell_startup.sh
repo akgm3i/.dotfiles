@@ -34,6 +34,22 @@ assert_contains_path() {
   esac
 }
 
+assert_contains() {
+  local haystack="$1"
+  local needle="$2"
+  local test_name="$3"
+
+  case "$haystack" in
+    *"$needle"*)
+      printf 'PASS: %s\n' "$test_name"
+      ;;
+    *)
+      printf 'FAIL: %s\nexpected substring: %s\n' "$test_name" "$needle" >&2
+      exit 1
+      ;;
+  esac
+}
+
 run_isolated_env() {
   local home="$1"
   shift
@@ -189,5 +205,31 @@ test_bash_startup() {
     "bash keeps standard ls and cat working when eza and bat are absent"
 }
 
+test_motd_smoke() {
+  if ! command -v zsh >/dev/null 2>&1; then
+    printf 'SKIP: zsh is not installed\n'
+    return
+  fi
+
+  local home output wsl_output mise_output
+  home="$TEST_DIR/motd-home"
+  mkdir -p "$home/bin" "$home/.cache/motd"
+
+  output="$(run_isolated_env "$home" MOTD_NO_ASYNC=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
+  assert_contains "$output" "User" "motd outputs User label"
+  assert_contains "$output" "OS" "motd outputs OS label"
+
+  wsl_output="$(run_isolated_env "$home" MOTD_NO_ASYNC=1 WSL_DISTRO_NAME=Ubuntu LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
+  assert_contains "$wsl_output" "(WSL)" "motd appends (WSL) when WSL_DISTRO_NAME is set"
+
+  printf '#!/usr/bin/env sh\nexit 0\n' > "$home/bin/mise"
+  chmod +x "$home/bin/mise"
+  printf '3\n1\n' > "$home/.cache/motd/mise_status"
+  mise_output="$(run_isolated_env "$home" PATH="$home/bin:$PATH" MOTD_NO_ASYNC=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
+  assert_contains "$mise_output" "3 packages can be updated" "motd renders cached mise outdated count"
+  assert_contains "$mise_output" "mise self-update is available" "motd renders cached mise self-update notice"
+}
+
 test_zsh_startup
 test_bash_startup
+test_motd_smoke
