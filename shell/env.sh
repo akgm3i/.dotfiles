@@ -3,8 +3,6 @@
 # Shared environment configuration for POSIX-compatible shells.
 #
 
-umask 022
-
 # Ensure DOTPATH is set so other scripts can reference the dotfiles repo.
 if [ -z "${DOTPATH:-}" ]; then
   DOTPATH="$HOME/.dotfiles"
@@ -27,7 +25,7 @@ export GIT_EDITOR="$EDITOR"
 export PAGER="${PAGER:-less}"
 
 # Locale
-if [ -z "${LANG:-}" ] || [ "$LANG" = "C" ] || [ "$LANG" = "POSIX" ]; then
+if [ -z "${LANG:-}" ]; then
   if command -v locale >/dev/null 2>&1; then
     _avail_locales="$(locale -a 2>/dev/null || true)"
     case "$_avail_locales" in

@@ -54,6 +54,7 @@ test_zsh_startup() {
   mkdir -p "$home" "$shims_dir"
   ln -s "$REPO_ROOT/zsh/.zshenv" "$home/.zshenv"
 
+  # shellcheck disable=SC2016
   output="$(
     run_isolated_env "$home" zsh -c \
       'printf "__DOTPATH__%s\n__RUNTIME__%s\n__LC_ALL__%s\n__PATH__%s\n__STATEDIR__%s\n" \
@@ -75,6 +76,7 @@ test_zsh_startup() {
   # Respect externally provided DOTPATH and XDG_RUNTIME_DIR.
   local custom_dotpath="$TEST_DIR/custom-dotpath"
   ln -s "$REPO_ROOT" "$custom_dotpath"
+  # shellcheck disable=SC2016
   output="$(
     run_isolated_env "$home" DOTPATH="$custom_dotpath" XDG_RUNTIME_DIR="/tmp/custom-runtime" zsh -c \
       'printf "__DOTPATH__%s\n__RUNTIME__%s\n" "$DOTPATH" "${XDG_RUNTIME_DIR:-}"'
@@ -84,6 +86,20 @@ test_zsh_startup() {
 
   assert_eq "$custom_dotpath" "$dotpath" "zsh respects externally provided DOTPATH"
   assert_eq "/tmp/custom-runtime" "$runtime_dir" "zsh preserves provided XDG_RUNTIME_DIR"
+
+  # Preserve parent process umask in non-interactive subshells.
+  local umask_raw
+  umask_raw="$(umask 077; run_isolated_env "$home" zsh -c 'umask')"
+  assert_eq "$((8#077))" "$((8#$umask_raw))" "zsh preserves parent umask in non-interactive shells"
+
+  # Preserve explicit LANG=C and LANG=POSIX while filling unset LANG.
+  local lang_c lang_posix
+  # shellcheck disable=SC2016
+  lang_c="$(run_isolated_env "$home" LANG=C zsh -c 'printf "%s" "$LANG"')"
+  # shellcheck disable=SC2016
+  lang_posix="$(run_isolated_env "$home" LANG=POSIX zsh -c 'printf "%s" "$LANG"')"
+  assert_eq "C" "$lang_c" "zsh preserves explicit LANG=C"
+  assert_eq "POSIX" "$lang_posix" "zsh preserves explicit LANG=POSIX"
 }
 
 test_bash_startup() {
@@ -93,6 +109,7 @@ test_bash_startup() {
   mkdir -p "$home" "$shims_dir"
   ln -s "$REPO_ROOT/bash/.bashrc" "$home/.bashrc"
 
+  # shellcheck disable=SC2016
   output="$(
     run_isolated_env "$home" bash -ic \
       'printf "__DOTPATH__%s\n__RUNTIME__%s\n__PATH__%s\n__STATEDIR__%s\n" \
