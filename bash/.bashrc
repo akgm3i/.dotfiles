@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 #
 # Executes commands at the start of an interactive Bash session.
 #
@@ -35,15 +36,17 @@ fi
 export DOTPATH
 
 if [ -r "$DOTPATH/shell/env.sh" ]; then
+  # shellcheck source=/dev/null
   . "$DOTPATH/shell/env.sh"
 fi
 
 if [ -r "$DOTPATH/shell/aliases.sh" ]; then
+  # shellcheck source=/dev/null
   . "$DOTPATH/shell/aliases.sh"
 fi
 
 # History configuration
-HISTDIR="$XDG_STATE_HOME/bash"
+HISTDIR="${XDG_STATE_HOME:-$HOME/.local/state}/bash"
 [ -d "$HISTDIR" ] || mkdir -p "$HISTDIR"
 export HISTFILE="$HISTDIR/history"
 export HISTSIZE=10000
@@ -59,5 +62,6 @@ fi
 
 # Load local settings if present.
 if [ -r "$HOME/.bashrc.local" ]; then
+  # shellcheck source=/dev/null
   . "$HOME/.bashrc.local"
 fi
