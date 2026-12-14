@@ -21,21 +21,36 @@ log_error() {
 remove_symlinks() {
     log_info "Removing symbolic links..."
 
+    local old_nullglob
+    old_nullglob="$(shopt -p nullglob || true)"
+    shopt -s nullglob
+
     local symlinks=(
-        "$XDG_CONFIG_HOME/git"
-        "$XDG_CONFIG_HOME/sheldon"
-        "$XDG_CONFIG_HOME/zsh"
-        "$XDG_CONFIG_HOME/mise"
-        "$XDG_CONFIG_HOME/gh"
-        "$XDG_CONFIG_HOME/npm"
-        "$XDG_CONFIG_HOME/iterm2"
+        "$XDG_CONFIG_HOME/git/config"
+        "$XDG_CONFIG_HOME/git/ignore"
+        "$XDG_CONFIG_HOME/gh/config.yml"
+        "$XDG_CONFIG_HOME/mise/config.toml"
+        "$XDG_CONFIG_HOME/npm/npmrc"
+        "$XDG_CONFIG_HOME/sheldon/plugins.toml"
+        "$XDG_CONFIG_HOME/iterm2/com.googlecode.iterm2.plist"
+        "$XDG_CONFIG_HOME/zsh/.zshrc"
+        "$XDG_CONFIG_HOME/zsh"/[0-9][0-9]_*.zsh
+        "$HOME/.zshenv"
         "$HOME/.bashrc"
         "$HOME/.bash_profile"
-        "$HOME/.zshenv"
-        # Legacy symlinks (cleaned up if still present)
+        # Legacy directory symlinks (only removed if they are actually symlinks)
+        "$XDG_CONFIG_HOME/git"
+        "$XDG_CONFIG_HOME/gh"
+        "$XDG_CONFIG_HOME/zsh"
+        "$XDG_CONFIG_HOME/sheldon"
+        "$XDG_CONFIG_HOME/mise"
+        "$XDG_CONFIG_HOME/npm"
+        "$XDG_CONFIG_HOME/iterm2"
         "$XDG_CONFIG_HOME/tmux"
         "$XDG_CONFIG_HOME/bash"
     )
+
+    eval "$old_nullglob"
 
     for link in "${symlinks[@]}"; do
         if [ -L "$link" ]; then
@@ -56,7 +71,7 @@ restore_backup() {
     fi
 
     local backup_dirs=("$backup_parent_dir"/backup_*/)
-    if [ ${#backup_dirs[@]} -eq 0 ] || [ ! -d "${backup_dirs}" ]; then
+    if [ ${#backup_dirs[@]} -eq 0 ] || [ ! -d "${backup_dirs[0]}" ]; then
         log_info "No backup directories found."
         return
     fi
@@ -123,11 +138,11 @@ uninstall_sheldon() {
             log_info "Uninstalling sheldon..."
             rm "$sheldon_path"
             # Attempt to remove the parent directory if it's empty
-            if [ -z "$(ls -A "$HOME/.local/bin")" ]; then
+            if [ -d "$HOME/.local/bin" ] && [ -z "$(ls -A "$HOME/.local/bin")" ]; then
                 log_info "Removing empty directory: $HOME/.local/bin"
                 rmdir "$HOME/.local/bin"
             fi
-            if [ -z "$(ls -A "$HOME/.local")" ]; then
+            if [ -d "$HOME/.local" ] && [ -z "$(ls -A "$HOME/.local")" ]; then
                 log_info "Removing empty directory: $HOME/.local"
                 rmdir "$HOME/.local"
             fi
