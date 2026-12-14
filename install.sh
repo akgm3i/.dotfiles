@@ -41,7 +41,6 @@ XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-"$HOME/.config"}
 XDG_CACHE_HOME=${XDG_CACHE_HOME:-"$HOME/.cache"}
 XDG_DATA_HOME=${XDG_DATA_HOME:-"$HOME/.local/share"}
 XDG_STATE_HOME=${XDG_STATE_HOME:-"$HOME/.local/state"}
-XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-"$HOME/.temp"}
 
 # --- Globals ---
 backup_dir=""
@@ -78,7 +77,7 @@ clone_or_update_repo() {
 
 check_dependencies() {
     log_info "Checking and installing dependencies..."
-    local required_commands=(git tmux zsh curl)
+    local required_commands=(git zsh curl)
     local os
     os="$(uname)"
 
@@ -144,18 +143,15 @@ create_symlinks() {
     log_info "Creating symbolic links..."
 
     # Ensure target directories exist
-    mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
-    chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+    mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
 
     local symlinks=(
         "$DOTPATH/git:$XDG_CONFIG_HOME/git"
         "$DOTPATH/gh:$XDG_CONFIG_HOME/gh"
-        "$DOTPATH/tmux:$XDG_CONFIG_HOME/tmux"
         "$DOTPATH/zsh:$XDG_CONFIG_HOME/zsh"
         "$DOTPATH/sheldon:$XDG_CONFIG_HOME/sheldon"
         "$DOTPATH/mise:$XDG_CONFIG_HOME/mise"
         "$DOTPATH/npm:$XDG_CONFIG_HOME/npm"
-        "$DOTPATH/bash:$XDG_CONFIG_HOME/bash"
         "$DOTPATH/bash/.bashrc:$HOME/.bashrc"
         "$DOTPATH/bash/.bash_profile:$HOME/.bash_profile"
         "$DOTPATH/zsh/.zshenv:$HOME/.zshenv"

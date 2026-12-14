@@ -19,8 +19,6 @@ export XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
 # Editor / pager
 : "${EDITOR:=nvim}"
 export EDITOR
-export CVSEDITOR="$EDITOR"
-export SVN_EDITOR="$EDITOR"
 export GIT_EDITOR="$EDITOR"
 export PAGER="${PAGER:-less}"
 
@@ -56,8 +54,6 @@ export LSCOLORS="${LSCOLORS:-exfxcxdxbxegedabagacad}"
 export LS_COLORS="${LS_COLORS:-di=34:ln=35:so=32:pi=33:ex=31:bd=46;34:cd=43;34:su=41;30:sg=46;30:tw=42;30:ow=43;30}"
 
 # Tool-specific configuration
-export TMUX_HOME="$DOTPATH/tmux"
-export TMUX_TMPDIR="${XDG_RUNTIME_DIR:-/tmp}"
 export GHQ_ROOT="${GHQ_ROOT:-$HOME/Projects}"
 export GOPATH="${GOPATH:-$XDG_DATA_HOME/go}"
 export NODE_REPL_HISTORY="$XDG_DATA_HOME/node_repl_history"
@@ -73,7 +69,15 @@ unset _xdg_dir
 
 # Configure fzf defaults if available.
 export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:---extended --ansi --multi}"
-export INTERACTIVE_FILTER="${INTERACTIVE_FILTER:-fzf:peco:percol:gof:pick}"
+
+# Default browser integration for WSL2 when BROWSER is unset.
+if [ -z "${BROWSER:-}" ] && { [ -n "${WSL_DISTRO_NAME:-}" ] || [ -r /proc/sys/fs/binfmt_misc/WSLInterop ]; }; then
+  if command -v wslview >/dev/null 2>&1; then
+    export BROWSER="wslview"
+  elif command -v explorer.exe >/dev/null 2>&1; then
+    export BROWSER="explorer.exe"
+  fi
+fi
 
 # Helper to prepend directories to PATH without duplicates.
 _path_prepend() {

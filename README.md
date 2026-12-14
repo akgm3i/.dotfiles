@@ -14,7 +14,6 @@ Ubuntu (WSL) / macOS
 - Git: Git related global settings
 - iTerm2: macOS用のターミナル
 - Sheldon: シェルプラグインマネージャー
-- Tmux: ターミナルマルチプレクサ
 - Zsh: shell
 - Bash: shell
 
