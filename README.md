@@ -7,15 +7,17 @@
 
 ### OS
 
-Ubuntu (WSL) / macOS
+macOS (Intel / Apple Silicon) / Linux / Ubuntu (WSL2)
 
 ### Tools
 
-- Git: Git related global settings
-- iTerm2: macOS用のターミナル
-- Sheldon: シェルプラグインマネージャー
-- Zsh: shell
-- Bash: shell
+- `Git`: Git global config & ignore
+- `GitHub CLI (gh)`: GitHub CLI settings
+- `iTerm2`: macOS terminal preferences
+- `Mise`: Polyglot runtime & CLI tool manager
+- `Sheldon`: Zsh plugin manager
+- `Zsh`: Primary interactive shell
+- `Bash`: Standalone POSIX-compatible fallback shell
 
 ## インストール
 
@@ -23,42 +25,48 @@ Ubuntu (WSL) / macOS
 curl -fsSL https://raw.githubusercontent.com/akgm3i/.dotfiles/master/install.sh | bash
 ```
 
+既にローカルにリポジトリをクローンしている場合は、リポジトリ直下で実行できます。シンボリックリンクのみを再適用したい場合は `--links-only` を指定します。
+
+```bash
+./install.sh --links-only
+```
+
 ### インストール内容
 
 `install.sh` は以下の処理を順に実行する。
 
-1.  依存関係のチェックとインストール:
-    *   [Tools](#tools) がインストールされているかを確認する。
-    *   不足している場合は、OSに応じて `apt` (Debian/Ubuntu) または `brew` (macOS) を使用して自動的にインストールを行う。
-    *   パスワードの入力が求められることがある。
-    *   macOSの場合、Homebrewがインストールされていない場合はこれも自動でインストールする。
+1.  システム依存関係のチェック:
+    *   `git`, `zsh`, `curl`（Linux の場合は加えて `cc`, `make` などの C ビルドツール）がインストールされているかを確認する。
+    *   必要なコマンドがすべて揃っている場合は、`brew` や `apt-get` などのパッケージマネージャの更新・インストール処理を完全にスキップする。
+    *   不足がある場合のみ、OS に応じて `brew` (macOS) または `apt-get` / `dnf` / `pacman` / `apk` (Linux) でインストールする（macOS で Homebrew が未導入の場合は自動インストールする）。
 
-2.  .dotfilesのクローン / 更新:
-    *   `DOTPATH` で指定された場所にdotfilesリポジトリが存在しない場合、 [.dotfiles](https://github.com/akgm3i/.dotfiles) をクローンする。
-    *   既に存在する場合は、最新の状態に更新 (`git pull`) する。
+2.  .dotfiles のクローン / fast-forward 更新:
+    *   `DOTPATH` で指定された場所にリポジトリが存在しない場合、[.dotfiles](https://github.com/akgm3i/.dotfiles) をクローンする。
+    *   既に存在する場合は `git pull --ff-only` により fast-forward 更新を行う（upstream 未設定やローカル変更・分岐がある場合はスキップする）。
 
-3.  シンボリックリンクの作成:
-    *   .dotfiles内の設定ファイルやディレクトリへのシンボリックリンクを `$XDG_CONFIG_HOME` や `$HOME` 配下に作成する。
-    *   既存のファイルやディレクトリがある場合、それらは `$XDG_DATA_HOME/dotfiles/backup_YYYYMMDDHHMMSS/` 以下にバックアップする。
+3.  ファイル単位のシンボリックリンク作成:
+    *   設定ファイルへのシンボリックリンクを `$XDG_CONFIG_HOME` や `$HOME` 配下にファイル単位で作成する。
+    *   従来のディレクトリ単位のシンボリックリンクが存在する場合は自動的にファイル単位へマイグレーションし、`gh/hosts.yml` や `*secret*.zsh` などのローカル認証・秘密ファイルは Git 管理外のまま保持する。
+    *   既存のファイル等と衝突する場合は、`$XDG_DATA_HOME/dotfiles/backup_YYYYMMDDHHMMSS/` 以下にバックアップする。
+    *   `./install.sh --links-only` でシンボリックリンクの作成のみを再実行できる。
 
-4.  追加ツールのインストール:
-    *   `mise` と `sheldon` が未導入の場合はインストールする。
-    *   `mise` のグローバル設定を trust し、定義されたツールをインストールする。
+4.  `mise` によるツール導入:
+    *   `mise` が未導入の場合はインストールし、`$XDG_CONFIG_HOME/mise/config.toml` を `mise trust` した上で `mise install` を実行する。
+    *   `sheldon` が未利用・未導入の場合はフォールバックとしてスタンドアロンインストールを行う。
 
-5.  デフォルトシェルのZshへの変更:
-    *   デフォルトシェルがZshでない場合、Zshに変更する。
-    *   パスワードの入力が求められることがある。
+5.  デフォルトシェルの Zsh への切り替え:
+    *   対話環境（`CI` 等を除く）でデフォルトシェルが Zsh でない場合、`chsh` により Zsh へ変更する。
 
 ### 環境変数
 
 #### `DOTPATH`
 
-.dotfilesリポジトリをクローンする場所を指定する。
-デフォルトでは、`install.sh` があるディレクトリの `.dotfiles` サブディレクトリ (`$PWD/.dotfiles`) となる。
+.dotfiles リポジトリをクローン・参照する場所を指定する。
+未指定の場合、ローカルのリポジトリ直下から `install.sh` を実行したときはそのリポジトリディレクトリ、それ以外（`curl ... | bash` 等）のときは `$HOME/.dotfiles` となる。
 
-> 例: ~/src/github.com/akgm3i/.dotfiles にインストールする場合
+> 例: `~/Projects/github.com/akgm3i/.dotfiles` にインストールする場合
 > ```bash
-> curl -fsSL https://raw.githubusercontent.com/akgm3i/.dotfiles/master/install.sh | DOTPATH="$HOME/src/github.com/akgm3i/.dotfiles" bash
+> curl -fsSL https://raw.githubusercontent.com/akgm3i/.dotfiles/master/install.sh | DOTPATH="$HOME/Projects/github.com/akgm3i/.dotfiles" bash
 > ```
 
 ## アンインストール
@@ -67,7 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/akgm3i/.dotfiles/master/install.sh 
 ./uninstall.sh
 ```
 
-`install.sh` を実行した際のバックアップを復元する。
+作成したシンボリックリンクを削除し、`install.sh` 実行時に作成したバックアップを復元する（Git 管理外のローカルファイルは保持される）。
 
 ## Zsh設定
 ### Plugins
@@ -103,16 +111,12 @@ curl -fsSL https://raw.githubusercontent.com/akgm3i/.dotfiles/master/install.sh 
 | `cat` | `bat` | Display file content with bat |
 
 ## Bash設定
-- `~/.config/bash/[0-9][0-9]_*.bash` を `plugins.bash.toml` で定義した `sheldon` プロファイルから読み込む。
-- `shell/env.sh` に共通の環境変数をまとめており、Zsh/Bash 双方で共有。
-- 共通エイリアスは `shell/aliases.sh` に定義している。
 
-### Sheldon profiles
+Bash は `sheldon` を必要としないシンプルなスタンドアロン構成を採用している。
 
-| Shell | Config | Loaded items |
-| :--- | :--- | :--- |
-| Zsh | `sheldon/plugins.toml` | `pure`, `zsh-completions`, `zsh-defer`, `zsh-autosuggestions`, `zsh-syntax-highlighting`, `~/.config/zsh/[0-9][0-9]_*.zsh` |
-| Bash | `sheldon/plugins.bash.toml` | `~/.config/bash/[0-9][0-9]_*.bash` |
+- `bash/.bashrc` と `bash/.bash_profile` をそれぞれ `~/.bashrc` / `~/.bash_profile` へリンクする。
+- `bash/.bashrc` は `shell/env.sh`（共通環境変数・`PATH`）と `shell/aliases.sh`（共通エイリアス）を直接読み込み、Zsh と基本環境を共有する。
+- `mise` が存在する場合は `mise activate bash` を有効化し、`~/.bashrc.local` や `~/.bash_profile.local` が存在すれば続けて読み込む。
 
 ## Mise設定
 
@@ -122,16 +126,21 @@ curl -fsSL https://raw.githubusercontent.com/akgm3i/.dotfiles/master/install.sh 
 
 | Tool | Version | Purpose |
 | :--- | :--- | :--- |
+| `antigravity-cli` | `latest` | Antigravity CLI |
 | `bat` | `latest` | `cat` 代替のファイル表示 |
-| `npm:@openai/codex` | `latest` | OpenAI Codex CLI |
+| `cmake` | `latest` | CMake ビルドツール |
+| `codex` | `latest` | OpenAI Codex CLI |
 | `eza` | `latest` | `ls` 代替のファイル一覧 |
 | `fd` | `10.3.0` | ファイル検索 |
 | `fzf` | `latest` | fuzzy finder |
-| `gemini` | `latest` | Gemini CLI |
 | `gh` | `latest` | GitHub CLI |
 | `ghq` | `latest` | repository manager |
+| `http:gwscli` | `current` | Google Workspace CLI |
 | `jq` | `latest` | JSON processor |
+| `neovim` | `latest` | テキストエディタ |
+| `cargo:sheldon` | `0.8.5` | Zsh プラグインマネージャー（`vendored` feature） |
 | `usage` | `latest` | CLI usage helper |
+| `yarn` | `1` | JavaScript パッケージマネージャー |
 
 ### Languages
 
@@ -143,11 +152,13 @@ curl -fsSL https://raw.githubusercontent.com/akgm3i/.dotfiles/master/install.sh 
 | `python` | `3.13` |
 | `rust` | `1.89` |
 
+## テスト
 
-## Applications
+以下のスクリプトでシェル起動・シンボリックリンク管理・ドキュメント同期を検証できる。
 
-### Git
-
-#### config
-
-## Env
+```bash
+./tests/test_shell_startup.sh
+./tests/test_install_symlinks.sh
+./tests/test_update_script.sh
+./scripts/update_zsh_docs.sh --check
+```

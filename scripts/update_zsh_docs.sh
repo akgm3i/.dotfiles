@@ -1,7 +1,17 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # This script automatically updates the Zsh configuration in README.md
 
-set -eo pipefail
+set -euo pipefail
+
+usage() {
+  cat >&2 <<EOF
+Usage:
+  $0 <plugins.toml> <aliases_file> <README.md>
+  $0 --check [<plugins.toml> <aliases_file> <README.md>]
+  $0 --plugins-only <plugins.toml>
+  $0 --aliases-only <aliases_file>
+EOF
+}
 
 generate_plugins_markdown() {
   local toml_file="$1"
@@ -58,7 +68,7 @@ generate_aliases_markdown() {
       next
     }
 
-    /^\s*alias / {
+    /^[[:space:]]*alias / {
       # If this is the first alias in this category, print the table header.
       if (!header_printed) {
         print ""
@@ -78,19 +88,20 @@ generate_aliases_markdown() {
   ' "$aliases_file"
 }
 
-update_readme() {
-    local plugins_file="$1"
-    local aliases_file="$2"
-    local readme_file="$3"
+render_readme() {
+  local plugins_file="$1"
+  local aliases_file="$2"
+  local readme_file="$3"
+  local output_file="$4"
 
-    local plugins_docs
-    plugins_docs=$(generate_plugins_markdown "$plugins_file")
+  local plugins_docs
+  plugins_docs=$(generate_plugins_markdown "$plugins_file")
 
-    local aliases_docs
-    aliases_docs=$(generate_aliases_markdown "$aliases_file")
+  local aliases_docs
+  aliases_docs=$(generate_aliases_markdown "$aliases_file")
 
-    local full_docs
-    full_docs=$(cat <<EOF
+  local full_docs
+  full_docs=$(cat <<EOF
 ### Plugins
 $plugins_docs
 
@@ -100,48 +111,100 @@ $aliases_docs
 EOF
 )
 
-    # Use awk to replace the content in README.md
-    local temp_readme
-    temp_readme=$(mktemp)
-
-    ZSH_DOCS_CONTENT="$full_docs" awk '
-        BEGIN { in_section = 0 }
-        /^## Zsh設定/ {
-            print;
-            print ENVIRON["ZSH_DOCS_CONTENT"];
-            print "";
-            in_section = 1;
-            next;
-        }
-        /^## / {
-            in_section = 0;
-        }
-        !in_section { print }
-    ' "$readme_file" > "$temp_readme"
-
-    mv "$temp_readme" "$readme_file"
+  # Use awk to replace the content in README.md
+  ZSH_DOCS_CONTENT="$full_docs" awk '
+    BEGIN { in_section = 0 }
+    /^## Zsh設定/ {
+      print;
+      print ENVIRON["ZSH_DOCS_CONTENT"];
+      print "";
+      in_section = 1;
+      next;
+    }
+    /^## / {
+      in_section = 0;
+    }
+    !in_section { print }
+  ' "$readme_file" > "$output_file"
 }
 
+update_readme() {
+  local plugins_file="$1"
+  local aliases_file="$2"
+  local readme_file="$3"
+
+  local temp_readme
+  temp_readme=$(mktemp)
+
+  if ! render_readme "$plugins_file" "$aliases_file" "$readme_file" "$temp_readme"; then
+    rm -f "$temp_readme"
+    return 1
+  fi
+
+  mv "$temp_readme" "$readme_file"
+}
+
+check_readme() {
+  local plugins_file="$1"
+  local aliases_file="$2"
+  local readme_file="$3"
+
+  local temp_readme
+  temp_readme=$(mktemp)
+
+  if ! render_readme "$plugins_file" "$aliases_file" "$readme_file" "$temp_readme"; then
+    rm -f "$temp_readme"
+    return 1
+  fi
+
+  if diff -u "$readme_file" "$temp_readme" >&2; then
+    rm -f "$temp_readme"
+    return 0
+  else
+    local rc=$?
+    rm -f "$temp_readme"
+    return "$rc"
+  fi
+}
 
 # --- Main Logic ---
-case "$1" in
-    --plugins-only)
-        if [ -z "$2" ]; then echo "Error: Missing input file for --plugins-only" >&2; exit 1; fi
-        generate_plugins_markdown "$2"
-        ;;
-    --aliases-only)
-        if [ -z "$2" ]; then echo "Error: Missing input file for --aliases-only" >&2; exit 1; fi
-        generate_aliases_markdown "$2"
-        ;;
-    "")
-        echo "Usage: $0 <plugins.toml> <aliases.zsh> <README.md>" >&2
-        exit 1
-        ;;
-    *)
-        if [ "$#" -ne 3 ]; then
-            echo "Usage: $0 <plugins.toml> <aliases.zsh> <README.md>" >&2
-            exit 1
-        fi
-        update_readme "$1" "$2" "$3"
-        ;;
+case "${1:-}" in
+  --plugins-only)
+    if [ "$#" -ne 2 ] || [ -z "${2:-}" ]; then
+      echo "Error: Missing input file for --plugins-only" >&2
+      usage
+      exit 1
+    fi
+    generate_plugins_markdown "$2"
+    ;;
+  --aliases-only)
+    if [ "$#" -ne 2 ] || [ -z "${2:-}" ]; then
+      echo "Error: Missing input file for --aliases-only" >&2
+      usage
+      exit 1
+    fi
+    generate_aliases_markdown "$2"
+    ;;
+  --check)
+    if [ "$#" -eq 1 ]; then
+      repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+      check_readme "$repo_root/sheldon/plugins.toml" "$repo_root/shell/aliases.sh" "$repo_root/README.md"
+    elif [ "$#" -eq 4 ]; then
+      check_readme "$2" "$3" "$4"
+    else
+      usage
+      exit 1
+    fi
+    ;;
+  "")
+    usage
+    exit 1
+    ;;
+  *)
+    if [ "$#" -ne 3 ]; then
+      usage
+      exit 1
+    fi
+    update_readme "$1" "$2" "$3"
+    ;;
 esac
