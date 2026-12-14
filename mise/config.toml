@@ -2,6 +2,7 @@
 # tools
 antigravity-cli = "latest"
 bat = "latest"
+cmake = "latest"
 codex = "latest"
 eza = "latest"
 fd = "10.3.0"
@@ -9,7 +10,10 @@ fzf = "latest"
 gh = "latest"
 ghq = "latest"
 jq = "latest"
+neovim = "latest"
+"cargo:sheldon" = { version = "0.8.5", features = "vendored" } # 0.8.6 requires rustc >= 1.90
 usage = "latest"
+yarn = "1"
 
 # languages
 deno = "2.5"
@@ -17,3 +21,18 @@ go = "1.25"
 node = "22"
 python = "3.13"
 rust = "1.89"
+
+[tools."http:gwscli"]
+version = "current"
+
+[tools."http:gwscli".platforms.macos-arm64]
+url = "https://dl.google.com/workspace-cli/macos_silicon/gwscli"
+
+[tools."http:gwscli".platforms.macos-x64]
+url = "https://dl.google.com/workspace-cli/macos_intel/gwscli"
+
+[tools."http:gwscli".platforms.linux-x64]
+url = "https://dl.google.com/workspace-cli/linux/gwscli"
+
+[tools."http:gwscli".platforms.linux-arm64]
+url = "https://dl.google.com/workspace-cli/linux_arm64/gwscli"
