@@ -120,6 +120,18 @@ test_zsh_startup() {
   else
     printf 'SKIP: WSLInterop exists on host\n'
   fi
+
+  # Verify reload() autoloads all completion files in $ZDOTDIR/completions.
+  mkdir -p "$home/.config/zsh/completions"
+  printf '#compdef a\n' > "$home/.config/zsh/completions/_comp_a"
+  printf '#compdef b\n' > "$home/.config/zsh/completions/_comp_b"
+  local reload_result
+  # shellcheck disable=SC2016
+  reload_result="$(
+    run_isolated_env "$home" zsh -c \
+      'fpath=("$ZDOTDIR/completions" $fpath); source "$DOTPATH/zsh/10_util.zsh"; reload; printf "%s:%s" "${+functions[_comp_a]}" "${+functions[_comp_b]}"'
+  )"
+  assert_eq "1:1" "$reload_result" "zsh reload() autoloads every completion function"
 }
 
 test_bash_startup() {
@@ -127,6 +139,9 @@ test_bash_startup() {
   home="$TEST_DIR/bash-home"
   shims_dir="$home/.local/share/mise/shims"
   mkdir -p "$home" "$shims_dir"
+  printf '#!/usr/bin/env sh\nexit 0\n' > "$shims_dir/eza"
+  printf '#!/usr/bin/env sh\nexit 0\n' > "$shims_dir/bat"
+  chmod +x "$shims_dir/eza" "$shims_dir/bat"
   ln -s "$REPO_ROOT/bash/.bashrc" "$home/.bashrc"
 
   # shellcheck disable=SC2016
@@ -148,7 +163,30 @@ test_bash_startup() {
   assert_eq "yes" "$state_dir_exists" "bash creates ~/.local/state/bash directory"
   assert_eq "" "$runtime_dir" "bash leaves XDG_RUNTIME_DIR empty when unset"
   assert_contains_path "$path_val" "$shims_dir" "bash prepends mise shims to PATH"
-  assert_eq "yes" "$alias_ll_defined" "bash defines shared aliases directly without sheldon"
+  assert_eq "yes" "$alias_ll_defined" "bash defines shared aliases when eza/bat exist"
+
+  # Minimal environment without eza/bat: ls and cat must not be broken aliases.
+  local minimal_home="$TEST_DIR/bash-minimal-home"
+  local minimal_bin="$TEST_DIR/minimal-bin"
+  mkdir -p "$minimal_home" "$minimal_bin"
+  ln -s "$REPO_ROOT/bash/.bashrc" "$minimal_home/.bashrc"
+  local util util_path
+  for util in bash sh ls cat mkdir dirname pwd readlink locale; do
+    util_path="$(command -v "$util" 2>/dev/null || true)"
+    if [ -n "$util_path" ] && [ -x "$util_path" ]; then
+      ln -sf "$util_path" "$minimal_bin/$util"
+    fi
+  done
+
+  local minimal_out
+  # shellcheck disable=SC2016
+  minimal_out="$(
+    run_isolated_env "$minimal_home" PATH="$minimal_bin" "$minimal_bin/bash" --noprofile -ic \
+      'ls "$HOME" >/dev/null && cat /dev/null && ! alias ls >/dev/null 2>&1 && ! alias cat >/dev/null 2>&1 && printf "__MINIMAL_OK__yes\n"' \
+      2>/dev/null
+  )"
+  assert_eq "yes" "$(printf '%s\n' "$minimal_out" | sed -n 's/^__MINIMAL_OK__//p')" \
+    "bash keeps standard ls and cat working when eza and bat are absent"
 }
 
 test_zsh_startup

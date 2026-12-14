@@ -12,8 +12,8 @@ reload() {
     local -a f
     f=("$ZDOTDIR"/completions/*(N.))
     if (( ${#f} )); then
-        unfunction "${f:t}" 2>/dev/null
-        autoload -Uz "${f:t}"
+        unfunction "${(@)f:t}" 2>/dev/null
+        autoload -Uz "${(@)f:t}"
     fi
 }
 
