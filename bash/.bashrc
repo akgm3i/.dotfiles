@@ -38,6 +38,10 @@ if [ -r "$DOTPATH/shell/env.sh" ]; then
   . "$DOTPATH/shell/env.sh"
 fi
 
+if [ -r "$DOTPATH/shell/aliases.sh" ]; then
+  . "$DOTPATH/shell/aliases.sh"
+fi
+
 # History configuration
 HISTDIR="$XDG_STATE_HOME/bash"
 [ -d "$HISTDIR" ] || mkdir -p "$HISTDIR"
@@ -51,16 +55,6 @@ shopt -s histappend cmdhist checkwinsize
 ########
 if command -v mise >/dev/null 2>&1; then
   eval "$(mise activate bash)"
-fi
-
-###########
-# sheldon #
-###########
-if command -v sheldon >/dev/null 2>&1; then
-  eval "$( \
-    SHELDON_CONFIG_FILE="${XDG_CONFIG_HOME}/sheldon/plugins.bash.toml" \
-    sheldon source
-  )"
 fi
 
 # Load local settings if present.
