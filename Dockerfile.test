@@ -40,7 +40,7 @@ RUN shellcheck \
         tests/test_shell_startup.sh \
         tests/test_install_symlinks.sh \
         tests/test_update_script.sh && \
-    zsh -n zsh/.zshenv zsh/.zshrc zsh/*.zsh bin/motd && \
+    for file in zsh/.zshenv zsh/.zshrc zsh/*.zsh bin/motd; do zsh -n "$file"; done && \
     ./install.sh --links-only && \
     ./tests/test_shell_startup.sh && \
     ./tests/test_install_symlinks.sh && \

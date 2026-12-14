@@ -168,6 +168,43 @@ test_check_mode_fixtures() {
   fi
 }
 
+test_missing_input_preserves_readme() {
+  local temp_readme="$TEST_DIR/README.missing.md"
+  cp "tests/fixtures/README.md" "$temp_readme"
+
+  if ./scripts/update_zsh_docs.sh "tests/fixtures/plugins.toml" "$TEST_DIR/no_such_aliases.zsh" "$temp_readme" 2>/dev/null; then
+    assert_fail "Missing aliases input exits non-zero"
+  else
+    assert_pass "Missing aliases input exits non-zero"
+  fi
+
+  if diff -u "tests/fixtures/README.md" "$temp_readme" >/dev/null; then
+    assert_pass "Missing input leaves target README unmodified"
+  else
+    assert_fail "Missing input leaves target README unmodified"
+  fi
+}
+
+test_heading_count_validation() {
+  local no_heading_readme="$TEST_DIR/README.no_heading.md"
+  printf '# Title\n\n## Other Section\nhello\n' > "$no_heading_readme"
+
+  if ./scripts/update_zsh_docs.sh --check "tests/fixtures/plugins.toml" "tests/fixtures/30_aliases.zsh" "$no_heading_readme" 2>/dev/null; then
+    assert_fail "--check fails when target heading is absent"
+  else
+    assert_pass "--check fails when target heading is absent"
+  fi
+
+  local dup_heading_readme="$TEST_DIR/README.dup_heading.md"
+  printf '# Title\n\n## Zsh設定\n\n## Zsh設定\n' > "$dup_heading_readme"
+
+  if ./scripts/update_zsh_docs.sh "tests/fixtures/plugins.toml" "tests/fixtures/30_aliases.zsh" "$dup_heading_readme" 2>/dev/null; then
+    assert_fail "Update fails when target heading is duplicated"
+  else
+    assert_pass "Update fails when target heading is duplicated"
+  fi
+}
+
 test_real_repo_docs_in_sync() {
   local test_name="Real repository README.md in sync with sheldon/plugins.toml and shell/aliases.sh"
   if ./scripts/update_zsh_docs.sh --check; then
@@ -183,4 +220,6 @@ test_plugin_list_generation
 test_alias_list_generation
 test_readme_update
 test_check_mode_fixtures
+test_missing_input_preserves_readme
+test_heading_count_validation
 test_real_repo_docs_in_sync

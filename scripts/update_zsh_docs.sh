@@ -15,6 +15,10 @@ EOF
 
 generate_plugins_markdown() {
   local toml_file="$1"
+  if [ ! -r "$toml_file" ]; then
+    echo "Error: Cannot read plugins file: $toml_file" >&2
+    return 1
+  fi
   # Use awk to parse plugins.toml, capturing the comment above the github line.
   # Then, sort the output alphabetically.
   awk '
@@ -38,6 +42,10 @@ generate_plugins_markdown() {
 
 generate_aliases_markdown() {
   local aliases_file="$1"
+  if [ ! -r "$aliases_file" ]; then
+    echo "Error: Cannot read aliases file: $aliases_file" >&2
+    return 1
+  fi
   awk '
     # Match lines that are headers, e.g., "#- Header" or "##- Sub-header"
     /^[[:space:]]*#+-/ {
@@ -94,11 +102,16 @@ render_readme() {
   local readme_file="$3"
   local output_file="$4"
 
+  if [ ! -r "$readme_file" ]; then
+    echo "Error: Cannot read README file: $readme_file" >&2
+    return 1
+  fi
+
   local plugins_docs
-  plugins_docs=$(generate_plugins_markdown "$plugins_file")
+  plugins_docs=$(generate_plugins_markdown "$plugins_file") || return 1
 
   local aliases_docs
-  aliases_docs=$(generate_aliases_markdown "$aliases_file")
+  aliases_docs=$(generate_aliases_markdown "$aliases_file") || return 1
 
   local full_docs
   full_docs=$(cat <<EOF
@@ -111,21 +124,28 @@ $aliases_docs
 EOF
 )
 
-  # Use awk to replace the content in README.md
+  # Use awk to replace the content in README.md and verify heading count
   ZSH_DOCS_CONTENT="$full_docs" awk '
-    BEGIN { in_section = 0 }
+    BEGIN { in_section = 0; section_count = 0 }
     /^## Zsh設定/ {
       print;
       print ENVIRON["ZSH_DOCS_CONTENT"];
       print "";
       in_section = 1;
+      section_count++;
       next;
     }
     /^## / {
       in_section = 0;
     }
     !in_section { print }
-  ' "$readme_file" > "$output_file"
+    END {
+      if (section_count != 1) {
+        printf "Error: Expected exactly one \"## Zsh設定\" heading, found %d\n", section_count > "/dev/stderr";
+        exit 1;
+      }
+    }
+  ' "$readme_file" > "$output_file" || return 1
 }
 
 update_readme() {

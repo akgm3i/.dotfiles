@@ -75,7 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/akgm3i/.dotfiles/master/install.sh 
 ./uninstall.sh
 ```
 
-作成したシンボリックリンクを削除し、`install.sh` 実行時に作成したバックアップを復元する（Git 管理外のローカルファイルは保持される）。
+管理対象のシンボリックリンクのみを削除し、`install.sh` 実行時に作成したバックアップを復元する（Git 管理外のローカルファイルや外部シンボリックリンクは保持される）。非対話環境も含めてスタンドアロン導入した `sheldon` / `mise` 本体もあわせて削除する場合は `./uninstall.sh --purge-tools` を指定する（その場合も `~/.config/mise` 内の未管理設定や復元済み設定は保持される）。
 
 ## Zsh設定
 ### Plugins
