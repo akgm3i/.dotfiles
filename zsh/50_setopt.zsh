@@ -43,3 +43,7 @@ setopt hist_expire_dups_first
 
 # Do not display a previously found event.
 setopt hist_find_no_dups
+
+# Append history entries immediately without mixing into active sibling tabs' up-arrow history.
+setopt inc_append_history
+setopt hist_reduce_blanks

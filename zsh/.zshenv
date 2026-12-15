@@ -45,7 +45,16 @@ if [[ ${UID} -eq 0 ]]; then
     unset HISTFILE
     export SAVEHIST=0
 else
-    [[ -d "${HISTFILE:h}" ]] || mkdir -p "${HISTFILE:h}"
+    if [[ ! -d "${HISTFILE:h}" ]]; then
+        mkdir -p -m 700 "${HISTFILE:h}"
+    elif [[ -O "${HISTFILE:h}" && ! -L "${HISTFILE:h}" ]] && zmodload -F zsh/stat b:zstat 2>/dev/null; then
+        () {
+            local -a _hist_mode
+            if zstat -A _hist_mode +mode -- "${HISTFILE:h}" 2>/dev/null && (( _hist_mode[1] & 8#077 )); then
+                chmod 700 "${HISTFILE:h}" 2>/dev/null || true
+            fi
+        }
+    fi
 fi
 
 # Spell correction configuration.

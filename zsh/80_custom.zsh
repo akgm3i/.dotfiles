@@ -39,17 +39,26 @@ autoload -Uz compinit
 zstyle ':completion:*' cache-path "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompcache"
 
 function cdrepo {
-  local repodir="$( ghq list -p | fzf -1 +m --query "${*:-}" )"
-  if [ ! -z "$repodir" ] ; then
-    cd "$repodir"
+  if ! (( $+commands[ghq] && $+commands[fzf] )); then
+    print -u2 'cdrepo: ghq and fzf are required'
+    return 1
+  fi
+
+  setopt local_options no_pipefail
+  local repos repodir
+  repos="$(ghq list -p)" || return
+  [[ -n "$repos" ]] || return 1
+  repodir="$(print -r -- "$repos" | fzf -1 +m --query "${*:-}")" || return
+  if [[ -n "$repodir" ]]; then
+    builtin cd -- "$repodir"
   fi
 }
 
 function cddot {
   local target="${DOTPATH:-}"
-  if [ -z "$target" ] || [ ! -d "$target" ]; then
-    printf 'cddot: DOTPATH directory is unavailable\n' >&2
+  if [[ -z "$target" || ! -d "$target" ]]; then
+    print -u2 'cddot: DOTPATH directory is unavailable'
     return 1
   fi
-  cd "$target"
+  builtin cd -- "$target"
 }

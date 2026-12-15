@@ -152,6 +152,149 @@ test_zsh_startup() {
       'fpath=("$ZDOTDIR/completions" $fpath); source "$DOTPATH/zsh/10_util.zsh"; reload; printf "%s:%s" "${+functions[_comp_a]}" "${+functions[_comp_b]}"'
   )"
   assert_eq "1:1" "$reload_result" "zsh reload() autoloads every completion function"
+
+  # Verify ~/.local/state/zsh is created 0700 and tightened from 0755 to 0700.
+  local state_perm
+  # shellcheck disable=SC2016
+  state_perm="$(zsh -c 'zmodload -F zsh/stat b:zstat && zstat -A st +mode -- "$1" && printf "%04o" "$(( st[1] & 8#7777 ))"' _ "$home/.local/state/zsh")"
+  assert_eq "0700" "$state_perm" "zsh creates ~/.local/state/zsh with mode 0700"
+
+  chmod 755 "$home/.local/state/zsh"
+  run_isolated_env "$home" zsh -c ':'
+  # shellcheck disable=SC2016
+  state_perm="$(zsh -c 'zmodload -F zsh/stat b:zstat && zstat -A st +mode -- "$1" && printf "%04o" "$(( st[1] & 8#7777 ))"' _ "$home/.local/state/zsh")"
+  assert_eq "0700" "$state_perm" "zsh tightens existing ~/.local/state/zsh to mode 0700"
+
+  # Verify history setopts (inc_append_history enabled, share_history disabled).
+  local hist_opts
+  # shellcheck disable=SC2016
+  hist_opts="$(
+    run_isolated_env "$home" zsh -c \
+      'source "$DOTPATH/zsh/50_setopt.zsh"; printf "%s:%s:%s" "${options[incappendhistory]}" "${options[histreduceblanks]}" "${options[sharehistory]}"'
+  )"
+  assert_eq "on:on:off" "$hist_opts" "zsh enables inc_append_history and hist_reduce_blanks without share_history"
+
+  # Verify fzf --zsh integration and safe Ctrl-R fallback on cancel/select.
+  local mock_bin="$TEST_DIR/zsh-mock-bin"
+  mkdir -p "$mock_bin"
+  cat > "$mock_bin/fzf" <<'EOF'
+#!/usr/bin/env sh
+if [ "${1:-}" = "--zsh" ]; then
+  printf 'FZF_ZSH_INTEGRATION_LOADED=yes\n'
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$mock_bin/fzf"
+
+  local fzf_modern_out
+  # shellcheck disable=SC2016
+  fzf_modern_out="$(
+    run_isolated_env "$home" PATH="$mock_bin:$PATH" zsh -ic \
+      'source "$DOTPATH/zsh/20_keybinds.zsh"; printf "__FZF_MODERN__%s\n" "${FZF_ZSH_INTEGRATION_LOADED:-no}"' \
+      2>/dev/null
+  )"
+  assert_eq "yes" "$(printf '%s\n' "$fzf_modern_out" | sed -n 's/^__FZF_MODERN__//p')" \
+    "zsh loads fzf --zsh integration when supported"
+
+  cat > "$mock_bin/fzf" <<'EOF'
+#!/usr/bin/env sh
+if [ "${1:-}" = "--zsh" ]; then
+  echo "unknown option: --zsh" >&2
+  exit 2
+fi
+if [ "${MOCK_FZF_MODE:-}" = "cancel" ]; then
+  exit 130
+fi
+head -n 1
+EOF
+  chmod +x "$mock_bin/fzf"
+
+  local fzf_fallback_out
+  # shellcheck disable=SC2016
+  fzf_fallback_out="$(
+    run_isolated_env "$home" PATH="$mock_bin:$PATH" zsh -ic \
+      'source "$DOTPATH/zsh/20_keybinds.zsh"
+       print -s "git status -sb"
+       BUFFER="draft command"
+       CURSOR=5
+       MOCK_FZF_MODE=cancel _fuzzy-select-history
+       cancel_buf="$BUFFER:$CURSOR"
+       MOCK_FZF_MODE=select _fuzzy-select-history
+       select_buf="$BUFFER:$CURSOR"
+       printf "__FZF_FALLBACK__%s|%s\n" "$cancel_buf" "$select_buf"' \
+      2>/dev/null
+  )"
+  assert_eq "draft command:5|git status -sb:14" \
+    "$(printf '%s\n' "$fzf_fallback_out" | sed -n 's/^__FZF_FALLBACK__//p')" \
+    "zsh fallback Ctrl-R preserves BUFFER on ESC cancel and updates on selection"
+
+  # Verify cdrepo cancel safety and directory navigation.
+  local target_repo home_real
+  target_repo="$TEST_DIR/mock-repo"
+  mkdir -p "$target_repo"
+  target_repo="$(cd "$target_repo" && pwd -P)"
+  home_real="$(cd "$home" && pwd -P)"
+  cat > "$mock_bin/ghq" <<EOF
+#!/usr/bin/env sh
+printf '%s\n' "$target_repo"
+EOF
+  chmod +x "$mock_bin/ghq"
+
+  local cdrepo_out
+  # shellcheck disable=SC2016
+  cdrepo_out="$(
+    run_isolated_env "$home" PATH="$mock_bin:$PATH" zsh -c \
+      'source "$DOTPATH/zsh/80_custom.zsh"
+       cd "$HOME"
+       if MOCK_FZF_MODE=cancel cdrepo; then cancel_rc=0; else cancel_rc=$?; fi
+       cancel_pwd="$(pwd -P)"
+       MOCK_FZF_MODE=select cdrepo
+       select_pwd="$(pwd -P)"
+       printf "%s|%s|%s" "$cancel_rc" "$cancel_pwd" "$select_pwd"'
+  )"
+  assert_eq "130|$home_real|$target_repo" "$cdrepo_out" \
+    "zsh cdrepo aborts cleanly on cancel and changes directory on selection"
+
+  # Verify secret file permission checks in zsh/99_deinit.zsh.
+  local secret_home="$TEST_DIR/zsh-secret-home"
+  mkdir -p "$secret_home/.config/zsh"
+  ln -s "$REPO_ROOT/zsh/.zshenv" "$secret_home/.zshenv"
+
+  printf 'SECRET_600=loaded_600\n' > "$secret_home/.config/zsh/10_secret.zsh"
+  chmod 600 "$secret_home/.config/zsh/10_secret.zsh"
+  local sec_err="$TEST_DIR/sec.err"
+  local sec_val
+  # shellcheck disable=SC2016
+  sec_val="$(
+    run_isolated_env "$secret_home" zsh -c \
+      'source "$DOTPATH/zsh/99_deinit.zsh"; printf "%s" "${SECRET_600:-none}"' \
+      2>"$sec_err"
+  )"
+  assert_eq "loaded_600" "$sec_val" "zsh sources 0600 secret file"
+  assert_eq "" "$(cat "$sec_err")" "zsh emits no warning for 0600 secret file"
+
+  chmod 644 "$secret_home/.config/zsh/10_secret.zsh"
+  # shellcheck disable=SC2016
+  sec_val="$(
+    run_isolated_env "$secret_home" zsh -c \
+      'source "$DOTPATH/zsh/99_deinit.zsh"; printf "%s" "${SECRET_600:-none}"' \
+      2>"$sec_err"
+  )"
+  assert_eq "loaded_600" "$sec_val" "zsh still sources 0644 secret file for compatibility"
+  assert_contains "$(cat "$sec_err")" "insecure permissions (0644)" "zsh warns on 0644 secret file"
+
+  printf 'SECRET_666=loaded_666\n' > "$secret_home/.config/zsh/20_secret.zsh"
+  chmod 666 "$secret_home/.config/zsh/20_secret.zsh"
+  # shellcheck disable=SC2016
+  sec_val="$(
+    run_isolated_env "$secret_home" zsh -c \
+      'source "$DOTPATH/zsh/99_deinit.zsh"; printf "%s" "${SECRET_666:-skipped}"' \
+      2>"$sec_err"
+  )"
+  assert_eq "skipped" "$sec_val" "zsh skips world-writable 0666 secret file"
+  assert_contains "$(cat "$sec_err")" "skipping world-writable secret file (0666)" \
+    "zsh warns when skipping world-writable secret file"
 }
 
 test_bash_startup() {

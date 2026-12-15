@@ -34,12 +34,21 @@ github = 'zsh-users/zsh-completions'
 
 # plugins
 
-# Deferred plugins
-# ----------------
-
 # Deferred loading of plugins in Zsh
 [plugins.zsh-defer]
 github = 'romkatv/zsh-defer'
+
+
+# local configuration
+# ----------------
+# Load local settings and widgets synchronously before deferred plugins wrap ZLE widgets.
+[plugins.custom]
+local = '~/.config/zsh'
+use = ['[0-9][0-9]_*.zsh']
+
+
+# Deferred plugins
+# ----------------
 
 # Fish-like autosuggestions for Zsh
 [plugins.zsh-autosuggestions]
@@ -51,8 +60,3 @@ apply = ['defer']
 [plugins.zsh-syntax-highlighting]
 github = 'zsh-users/zsh-syntax-highlighting'
 apply = ['defer']
-
-
-[plugins.custom]
-local = '~/.config/zsh'
-use = ['[0-9][0-9]_*.zsh']
