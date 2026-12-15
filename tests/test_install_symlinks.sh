@@ -146,6 +146,7 @@ test_migration_idempotency_and_uninstall() {
   ln -s "$fake_dotpath2/gh" "$fake_home2/.config/gh"
   ln -s "$fake_dotpath2/zsh" "$fake_home2/.config/zsh"
   ln -s "$fake_dotpath2/tmux" "$fake_home2/.config/tmux"
+  ln -s "$fake_dotpath2/zsh" "$fake_home2/.config/bash"
 
   printf 'token: secret123\n' > "$fake_dotpath2/gh/hosts.yml"
   printf 'export SECRET=1\n' > "$fake_dotpath2/zsh/work_secret.zsh"
@@ -154,6 +155,8 @@ test_migration_idempotency_and_uninstall() {
   run_isolated "$fake_home2" "$fake_dotpath2" "$fake_dotpath2/install.sh" --links-only >/dev/null
 
   assert_absent "$fake_home2/.config/tmux" "Test 2: legacy tmux symlink removed"
+  assert_symlink_to "$fake_home2/.config/bash" "$fake_dotpath2/zsh" \
+    "Test 2: mismatched ~/.config/bash -> dotpath/zsh symlink preserved"
   assert_real_dir "$fake_home2/.config/gh" "Test 2: ~/.config/gh converted to real directory"
   assert_real_dir "$fake_home2/.config/zsh" "Test 2: ~/.config/zsh converted to real directory"
 
@@ -253,18 +256,56 @@ test_mise_uninstall() {
   local fake_home4="$TEST_DIR/home4"
   local fake_dotpath4="$TEST_DIR/dotpath4"
   setup_mise_fixture "$fake_home4" "$fake_dotpath4"
+  mkdir -p "$TEST_DIR/system-mise-data"
+  printf 'shared\n' > "$TEST_DIR/system-mise-data/shared-tool"
 
   run_isolated "$fake_home4" "$fake_dotpath4" "$fake_dotpath4/install.sh" --links-only >/dev/null
   env -u DOTPATH -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_RUNTIME_DIR \
-    HOME="$fake_home4" CI=true "$fake_dotpath4/uninstall.sh" --purge-tools >/dev/null
+    HOME="$fake_home4" CI=true MISE_SYSTEM_DATA_DIR="$TEST_DIR/system-mise-data" \
+    "$fake_dotpath4/uninstall.sh" --purge-tools >/dev/null
   assert_absent "$fake_home4/.local/bin/mise" "Test 5: --purge-tools removes ~/.local/bin/mise"
   assert_absent "$fake_home4/.local/share/mise" "Test 5: --purge-tools removes ~/.local/share/mise"
+  assert_regular_file_contains "$TEST_DIR/system-mise-data/shared-tool" "shared" \
+    "Test 5: --purge-tools preserves MISE_SYSTEM_DATA_DIR"
   assert_regular_file_contains "$fake_home4/.config/mise/config.toml" "# original user mise config" \
     "Test 5: --purge-tools preserves restored mise/config.toml"
   assert_regular_file_contains "$fake_home4/.config/mise/local.toml" "# local unmanaged mise config" \
     "Test 5: --purge-tools preserves mise/local.toml"
 }
 
+# --- Test 6: Safe per-file restore_backup does not follow symlinks ---
+test_restore_backup_symlink_safety() {
+  local fake_home5="$TEST_DIR/home5"
+  local fake_dotpath5="$TEST_DIR/dotpath5"
+  mkdir -p "$fake_home5/.config/mise" "$fake_home5/.config/gh"
+  copy_repo_configs "$fake_dotpath5"
+
+  printf 'original\n' > "$fake_home5/.config/mise/config.toml"
+  printf 'original-gh\n' > "$fake_home5/.config/gh/config.yml"
+
+  run_isolated "$fake_home5" "$fake_dotpath5" "$fake_dotpath5/install.sh" --links-only >/dev/null
+
+  printf 'personal\n' > "$TEST_DIR/personal_mise.toml"
+  ln -snf "$TEST_DIR/personal_mise.toml" "$fake_home5/.config/mise/config.toml"
+
+  mkdir -p "$TEST_DIR/external_gh_dir"
+  rm "$fake_home5/.config/gh/config.yml"
+  rmdir "$fake_home5/.config/gh"
+  ln -s "$TEST_DIR/external_gh_dir" "$fake_home5/.config/gh"
+
+  run_isolated "$fake_home5" "$fake_dotpath5" env CI=true "$fake_dotpath5/uninstall.sh" >/dev/null
+
+  assert_symlink_to "$fake_home5/.config/mise/config.toml" "$TEST_DIR/personal_mise.toml" \
+    "Test 6: unmanaged mise/config.toml symlink preserved"
+  assert_regular_file_contains "$TEST_DIR/personal_mise.toml" "personal" \
+    "Test 6: unmanaged symlink target not overwritten by backup restore"
+  assert_symlink_to "$fake_home5/.config/gh" "$TEST_DIR/external_gh_dir" \
+    "Test 6: external ~/.config/gh directory symlink preserved"
+  assert_absent "$TEST_DIR/external_gh_dir/config.yml" \
+    "Test 6: backup not written through external parent directory symlink"
+}
+
 test_fresh_install
 test_migration_idempotency_and_uninstall
 test_mise_uninstall
+test_restore_backup_symlink_safety

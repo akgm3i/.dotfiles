@@ -247,6 +247,42 @@ is_managed_repo_entry() {
     return 1
 }
 
+canonicalize_path() {
+    local p="$1"
+    local dir base resolved_dir
+    dir="$(dirname "$p")"
+    base="$(basename "$p")"
+    if [ -d "$dir" ]; then
+        resolved_dir="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+        printf '%s/%s\n' "$resolved_dir" "$base"
+        return 0
+    fi
+    return 1
+}
+
+is_symlink_to_source() {
+    local link_path="$1"
+    local expected_src="$2"
+    [ -L "$link_path" ] || return 1
+
+    local actual_target
+    actual_target="$(readlink "$link_path")"
+    if [ "$actual_target" = "$expected_src" ]; then
+        return 0
+    fi
+
+    local target_full="$actual_target"
+    case "$actual_target" in
+        /*) ;;
+        *) target_full="$(dirname "$link_path")/$actual_target" ;;
+    esac
+
+    local canon_actual canon_expected
+    canon_actual="$(canonicalize_path "$target_full")" || return 1
+    canon_expected="$(canonicalize_path "$expected_src")" || return 1
+    [ "$canon_actual" = "$canon_expected" ]
+}
+
 is_symlink_to_dir() {
     local dest_dir="$1"
     local src_dir="$2"
@@ -269,15 +305,12 @@ is_symlink_to_dir() {
 }
 
 migrate_legacy_dir_symlinks() {
-    local legacy_name legacy_dest target
+    local legacy_name legacy_dest
     for legacy_name in tmux bash; do
         legacy_dest="$XDG_CONFIG_HOME/$legacy_name"
-        if [ -L "$legacy_dest" ]; then
-            target="$(readlink "$legacy_dest")"
-            if [ "$target" = "$DOTPATH/$legacy_name" ] || [[ "$target" == "$DOTPATH/"* ]]; then
-                rm "$legacy_dest"
-                log_info "Removed legacy symlink: $legacy_dest"
-            fi
+        if is_symlink_to_source "$legacy_dest" "$DOTPATH/$legacy_name"; then
+            rm "$legacy_dest"
+            log_info "Removed legacy symlink: $legacy_dest"
         fi
     done
 

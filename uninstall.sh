@@ -25,7 +25,9 @@ setup_dotpath
 unset -f setup_dotpath
 
 XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-"$HOME/.config"}
+XDG_CACHE_HOME=${XDG_CACHE_HOME:-"$HOME/.cache"}
 XDG_DATA_HOME=${XDG_DATA_HOME:-"$HOME/.local/share"}
+XDG_STATE_HOME=${XDG_STATE_HOME:-"$HOME/.local/state"}
 
 # --- Helper for logging ---
 log_info() {
@@ -152,6 +154,114 @@ remove_symlinks() {
     done
 }
 
+has_symlink_ancestor() {
+    local target_path="$1"
+    local rel="${target_path#"$HOME/"}"
+    if [ "$rel" = "$target_path" ]; then
+        return 1
+    fi
+    local dir_rel
+    dir_rel="$(dirname "$rel")"
+    if [ "$dir_rel" = "." ]; then
+        return 1
+    fi
+
+    local current="$HOME"
+    local part remaining="$dir_rel"
+    while [ -n "$remaining" ]; do
+        case "$remaining" in
+            */*)
+                part="${remaining%%/*}"
+                remaining="${remaining#*/}"
+                ;;
+            *)
+                part="$remaining"
+                remaining=""
+                ;;
+        esac
+        if [ -z "$part" ]; then
+            continue
+        fi
+        current="$current/$part"
+        if [ -L "$current" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+restore_backup_walk() {
+    local backup_root="$1"
+    local current_dir="$2"
+
+    local old_dotglob old_nullglob
+    old_dotglob="$(shopt -p dotglob || true)"
+    old_nullglob="$(shopt -p nullglob || true)"
+    shopt -s dotglob nullglob
+    local entries=("$current_dir"/*)
+    eval "$old_dotglob"
+    eval "$old_nullglob"
+
+    if [ ${#entries[@]} -eq 0 ]; then
+        return 0
+    fi
+
+    local entry base_name rel_path dest
+    for entry in "${entries[@]}"; do
+        base_name="$(basename "$entry")"
+        if [ "$base_name" = "." ] || [ "$base_name" = ".." ]; then
+            continue
+        fi
+
+        rel_path="${entry#"$backup_root/"}"
+        dest="$HOME/$rel_path"
+
+        if [ -L "$entry" ]; then
+            if has_symlink_ancestor "$dest"; then
+                log_info "Skipping restore of $dest (parent directory is a symlink; backup kept at $entry)"
+                continue
+            fi
+            if [ -e "$dest" ] || [ -L "$dest" ]; then
+                log_info "Skipping restore of $dest (target already exists; backup kept at $entry)"
+                continue
+            fi
+            mkdir -p "$(dirname "$dest")"
+            ln -s "$(readlink "$entry")" "$dest"
+            log_info "Restored symlink: $dest"
+        elif [ -d "$entry" ]; then
+            if has_symlink_ancestor "$dest"; then
+                log_info "Skipping restore into $dest (parent directory is a symlink; backup kept at $entry)"
+                continue
+            fi
+            if [ -L "$dest" ]; then
+                log_info "Skipping restore into $dest (target directory is a symlink; backup kept at $entry)"
+                continue
+            fi
+            if [ -e "$dest" ] && [ ! -d "$dest" ]; then
+                log_info "Skipping restore of directory $dest (conflicting file exists; backup kept at $entry)"
+                continue
+            fi
+            if is_dir_empty "$entry"; then
+                mkdir -p "$dest"
+            else
+                restore_backup_walk "$backup_root" "$entry"
+            fi
+        else
+            if has_symlink_ancestor "$dest"; then
+                log_info "Skipping restore of $dest (parent directory is a symlink; backup kept at $entry)"
+                continue
+            fi
+            if [ -e "$dest" ] || [ -L "$dest" ]; then
+                log_info "Skipping restore of $dest (target already exists; backup kept at $entry)"
+                continue
+            fi
+            mkdir -p "$(dirname "$dest")"
+            cp -p "$entry" "$dest"
+            log_info "Restored file: $dest"
+        fi
+    done
+}
+
 restore_backup() {
     log_info "Searching for backups..."
     local backup_parent_dir="$XDG_DATA_HOME/dotfiles"
@@ -203,14 +313,8 @@ restore_backup() {
 
     if [ -n "$backup_to_restore" ]; then
         log_info "Restoring files from: $backup_to_restore"
-        # As we preserved the structure, we can copy the whole backup content to HOME
-        # The backup contains subdirectories like .config, etc.
         if [ -d "$backup_to_restore" ]; then
-            if [ "${CI-}" = "true" ]; then
-                cp -r "${backup_to_restore%/}/." "$HOME/"
-            else
-                cp -ri "${backup_to_restore%/}/." "$HOME/"
-            fi
+            restore_backup_walk "${backup_to_restore%/}" "${backup_to_restore%/}"
             log_info "Restoration from backup completed."
         else
             log_error "Backup directory not found: $backup_to_restore"
@@ -276,52 +380,22 @@ uninstall_mise() {
     fi
 
     if should_uninstall_tool "Do you want to uninstall mise?" "$force_purge"; then
-        # Attempt to use the official uninstaller first if the command is available.
-        if [ -x "$mise_path" ]; then
-            log_info "Uninstalling mise using '$mise_path implode --yes'..."
-            if "$mise_path" implode --yes; then
-                log_info "mise uninstalled successfully via 'mise implode --yes'."
-                # implode should remove the binary, but we double-check and remove if it's still there.
-                if [ -f "$mise_path" ]; then
-                    rm "$mise_path"
-                fi
-                log_info "mise uninstallation complete."
-                return
-            else
-                log_error "'mise implode --yes' command failed. Proceeding with manual removal."
-            fi
-        elif command -v mise >/dev/null 2>&1; then
-            log_info "Uninstalling mise using 'mise implode --yes'..."
-            if mise implode --yes; then
-                log_info "mise uninstalled successfully via 'mise implode --yes'."
-                if [ -f "$mise_path" ]; then
-                    rm "$mise_path"
-                fi
-                log_info "mise uninstallation complete."
-                return
-            else
-                log_error "'mise implode --yes' command failed. Proceeding with manual removal."
-            fi
-        else
-            log_info "'mise' command not found in PATH. Proceeding with manual removal."
-        fi
-
-        # Fallback to manual removal.
-        log_info "Attempting to manually remove mise files..."
+        log_info "Uninstalling user-scoped mise files..."
 
         # Remove the binary
         log_info "Removing mise binary: $mise_path"
         rm "$mise_path"
 
-        # Remove directories (never rm -rf mise_config_dir to preserve unmanaged/restored configs)
+        # Remove user-scoped directories only (never touch MISE_SYSTEM_DATA_DIR,
+        # and never rm -rf mise_config_dir to preserve unmanaged/restored configs)
         local mise_data_dir=${MISE_DATA_DIR:-"$XDG_DATA_HOME/mise"}
-        local mise_state_dir=${MISE_STATE_DIR:-"$HOME/.local/state/mise"}
+        local mise_state_dir=${MISE_STATE_DIR:-"$XDG_STATE_HOME/mise"}
         local mise_config_dir=${MISE_CONFIG_DIR:-"$XDG_CONFIG_HOME/mise"}
         local mise_cache_dir
 
         case "$(uname -s)" in
             Linux*)
-                mise_cache_dir=${MISE_CACHE_DIR:-"$HOME/.cache/mise"}
+                mise_cache_dir=${MISE_CACHE_DIR:-"$XDG_CACHE_HOME/mise"}
                 ;;
             Darwin*)
                 mise_cache_dir=${MISE_CACHE_DIR:-"$HOME/Library/Caches/mise"}
@@ -351,7 +425,7 @@ uninstall_mise() {
             rmdir "$mise_config_dir"
         fi
 
-        log_info "mise manual uninstallation process completed."
+        log_info "mise uninstallation complete."
     else
         log_info "Skipping mise uninstallation."
     fi
