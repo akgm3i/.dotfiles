@@ -58,8 +58,10 @@ export GHQ_ROOT="${GHQ_ROOT:-$HOME/Projects}"
 export GOPATH="${GOPATH:-$XDG_DATA_HOME/go}"
 export NODE_REPL_HISTORY="$XDG_DATA_HOME/node_repl_history"
 export NPM_CONFIG_USERCONFIG="$XDG_CONFIG_HOME/npm/npmrc"
-export MISE_RUSTUP_HOME="$XDG_DATA_HOME/rustup"
-export MISE_CARGO_HOME="$XDG_DATA_HOME/cargo"
+export RUSTUP_HOME="${RUSTUP_HOME:-$XDG_DATA_HOME/rustup}"
+export CARGO_HOME="${CARGO_HOME:-$XDG_DATA_HOME/cargo}"
+export MISE_RUSTUP_HOME="${MISE_RUSTUP_HOME:-$RUSTUP_HOME}"
+export MISE_CARGO_HOME="${MISE_CARGO_HOME:-$CARGO_HOME}"
 
 # History directories can be handled per-shell, but ensure base directories exist.
 for _xdg_dir in "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"; do
@@ -80,12 +82,19 @@ if [ -z "${BROWSER:-}" ] && { [ -n "${WSL_DISTRO_NAME:-}" ] || [ -r /proc/sys/fs
 fi
 
 # Helper to prepend directories to PATH without duplicates.
+# Pass "always" as the second argument to include user tool directories
+# even before their first global package install creates them on disk.
 _path_prepend() {
+  case "${1:-}" in
+    /*) ;;
+    *) return 0 ;;
+  esac
+
   case ":$PATH:" in
     *":$1:"*) return 0 ;;
   esac
 
-  if [ -d "$1" ]; then
+  if [ "${2:-}" = "always" ] || [ -d "$1" ]; then
     if [ -n "$PATH" ]; then
       PATH="$1:$PATH"
     else
@@ -98,7 +107,10 @@ _path_prepend /usr/local/sbin
 _path_prepend /usr/local/bin
 _path_prepend /opt/homebrew/sbin
 _path_prepend /opt/homebrew/bin
-_path_prepend "$XDG_DATA_HOME/mise/shims"
+_path_prepend "$GOPATH/bin" always
+_path_prepend "$XDG_DATA_HOME/npm/bin" always
+_path_prepend "$CARGO_HOME/bin" always
+_path_prepend "$XDG_DATA_HOME/mise/shims" always
 _path_prepend "$HOME/.local/bin"
 _path_prepend "$HOME/bin"
 _path_prepend "$DOTPATH/bin"

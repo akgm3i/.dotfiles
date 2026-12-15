@@ -55,6 +55,7 @@ run_isolated_env() {
   shift
   env -u DOTPATH -u ZDOTDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME \
     -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_RUNTIME_DIR -u LC_ALL -u WSL_DISTRO_NAME \
+    -u GOPATH -u CARGO_HOME -u RUSTUP_HOME -u MISE_CARGO_HOME -u MISE_RUSTUP_HOME \
     HOME="$home" "$@"
 }
 
@@ -88,6 +89,9 @@ test_zsh_startup() {
   assert_eq "" "$runtime_dir" "zsh leaves XDG_RUNTIME_DIR empty when unset"
   assert_eq "" "$lc_all_state" "zsh does not set LC_ALL"
   assert_contains_path "$path_val" "$shims_dir" "zsh prepends mise shims to PATH"
+  assert_contains_path "$path_val" "$home/.local/share/go/bin" "zsh adds GOPATH/bin to PATH"
+  assert_contains_path "$path_val" "$home/.local/share/npm/bin" "zsh adds npm global bin to PATH"
+  assert_contains_path "$path_val" "$home/.local/share/cargo/bin" "zsh adds CARGO_HOME/bin to PATH"
 
   # Respect externally provided DOTPATH and XDG_RUNTIME_DIR.
   local custom_dotpath="$TEST_DIR/custom-dotpath"
@@ -179,6 +183,9 @@ test_bash_startup() {
   assert_eq "yes" "$state_dir_exists" "bash creates ~/.local/state/bash directory"
   assert_eq "" "$runtime_dir" "bash leaves XDG_RUNTIME_DIR empty when unset"
   assert_contains_path "$path_val" "$shims_dir" "bash prepends mise shims to PATH"
+  assert_contains_path "$path_val" "$home/.local/share/go/bin" "bash adds GOPATH/bin to PATH"
+  assert_contains_path "$path_val" "$home/.local/share/npm/bin" "bash adds npm global bin to PATH"
+  assert_contains_path "$path_val" "$home/.local/share/cargo/bin" "bash adds CARGO_HOME/bin to PATH"
   assert_eq "yes" "$alias_ll_defined" "bash defines shared aliases when eza/bat exist"
 
   # Minimal environment without eza/bat: ls and cat must not be broken aliases.
