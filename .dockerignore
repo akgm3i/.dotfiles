@@ -1,3 +1,7 @@
-*
-!install.sh
-!Dockerfile.test
+.git
+docs
+gh/hosts.yml
+iterm2/AppSupport
+zsh/.zcompdump*
+zsh/*secret*.zsh
+sheldon/plugins.lock

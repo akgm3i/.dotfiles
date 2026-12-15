@@ -3,9 +3,16 @@ FROM ubuntu:latest
 # Set noninteractive frontend to avoid prompts
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Install sudo and other basic dependencies
+# Install dependencies required for dotfiles verification
 RUN apt-get update && \
-    apt-get install -y sudo curl make && \
+    apt-get install -y --no-install-recommends \
+        sudo \
+        curl \
+        git \
+        zsh \
+        build-essential \
+        ca-certificates \
+        shellcheck && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
@@ -13,15 +20,30 @@ RUN apt-get update && \
 # The password for testuser is set to "testuser"
 RUN useradd -m -s /bin/bash testuser && \
     usermod -aG sudo testuser && \
-    echo "testuser:testuser" | chpasswd
-
-# Allow the user to use sudo with a password
-RUN echo "testuser ALL=(ALL) ALL" > /etc/sudoers.d/testuser
+    echo "testuser:testuser" | chpasswd && \
+    echo "testuser ALL=(ALL) ALL" > /etc/sudoers.d/testuser
 
 # Switch to the new user
 USER testuser
-WORKDIR /home/testuser
+WORKDIR /home/testuser/.dotfiles
 
-COPY ./install.sh /home/testuser/
+COPY --chown=testuser:testuser . /home/testuser/.dotfiles
+
+RUN shellcheck \
+        install.sh \
+        uninstall.sh \
+        shell/env.sh \
+        shell/aliases.sh \
+        bash/.bashrc \
+        bash/.bash_profile \
+        scripts/update_zsh_docs.sh \
+        tests/test_shell_startup.sh \
+        tests/test_install_symlinks.sh \
+        tests/test_update_script.sh && \
+    for file in zsh/.zshenv zsh/.zshrc zsh/*.zsh bin/motd; do zsh -n "$file" || exit 1; done && \
+    ./install.sh --links-only && \
+    ./tests/test_shell_startup.sh && \
+    ./tests/test_install_symlinks.sh && \
+    ./tests/test_update_script.sh
 
 CMD ["/bin/bash"]

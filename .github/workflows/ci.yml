@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure dependencies
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq zsh shellcheck
+          elif [ "$RUNNER_OS" = "macOS" ] && ! command -v shellcheck >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install shellcheck
+          fi
+
+      - name: Run ShellCheck
+        shell: bash
+        run: |
+          shellcheck \
+            install.sh \
+            uninstall.sh \
+            shell/env.sh \
+            shell/aliases.sh \
+            bash/.bashrc \
+            bash/.bash_profile \
+            scripts/update_zsh_docs.sh \
+            tests/test_shell_startup.sh \
+            tests/test_install_symlinks.sh \
+            tests/test_update_script.sh
+
+      - name: Run Zsh syntax checks
+        shell: bash
+        run: |
+          for file in zsh/.zshenv zsh/.zshrc zsh/*.zsh bin/motd; do
+            zsh -n "$file" || exit 1
+          done
+
+      - name: Run test suites
+        shell: bash
+        run: |
+          ./tests/test_shell_startup.sh
+          ./tests/test_install_symlinks.sh
+          ./tests/test_update_script.sh

@@ -255,6 +255,20 @@ EOF
     "motd updates expired mise cache when refresh succeeds"
 }
 
+test_git_config_credential_helper() {
+  local helper_cmd
+  helper_cmd="$(git config --file "$REPO_ROOT/git/config" --get-all credential.https://github.com.helper | tail -n 1)"
+  helper_cmd="${helper_cmd#!}"
+
+  if [ -n "$helper_cmd" ] && sh -n -c "$helper_cmd \"\$@\"" _ get; then
+    printf 'PASS: git/config credential helper parses as valid POSIX sh\n'
+  else
+    printf 'FAIL: git/config credential helper has invalid syntax: %s\n' "$helper_cmd" >&2
+    exit 1
+  fi
+}
+
 test_zsh_startup
 test_bash_startup
 test_motd_smoke
+test_git_config_credential_helper
