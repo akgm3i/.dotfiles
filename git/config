@@ -3,3 +3,18 @@
 	email = 51406499+akgm3i@users.noreply.github.com
 [init]
 	defaultbranch = main
+[protocol]
+	version = 2
+[fetch]
+	parallel = 0
+	prune = true
+[push]
+	autoSetupRemote = true
+[core]
+	untrackedCache = true
+[credential "https://github.com"]
+	helper = 
+	helper = "!f() { export PATH=\"${XDG_DATA_HOME:-$HOME/.local/share}/mise/shims:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH\"; command -v gh >/dev/null 2>&1 && exec gh auth git-credential \"$@\"; }; f"
+[credential "https://gist.github.com"]
+	helper = 
+	helper = "!f() { export PATH=\"${XDG_DATA_HOME:-$HOME/.local/share}/mise/shims:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH\"; command -v gh >/dev/null 2>&1 && exec gh auth git-credential \"$@\"; }; f"

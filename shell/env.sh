@@ -14,8 +14,7 @@ export DOTPATH
 : "${XDG_CACHE_HOME:=$HOME/.cache}"
 : "${XDG_DATA_HOME:=$HOME/.local/share}"
 : "${XDG_STATE_HOME:=$HOME/.local/state}"
-: "${XDG_RUNTIME_DIR:=$HOME/.temp}"
-export XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR
+export XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
 
 # Editor / pager
 : "${EDITOR:=nvim}"
@@ -26,10 +25,20 @@ export GIT_EDITOR="$EDITOR"
 export PAGER="${PAGER:-less}"
 
 # Locale
-export LANGUAGE="${LANGUAGE:-en_US.UTF-8}"
-export LANG="$LANGUAGE"
-export LC_ALL="$LANGUAGE"
-export LC_CTYPE="$LANGUAGE"
+if [ -z "${LANG:-}" ]; then
+  if command -v locale >/dev/null 2>&1; then
+    _avail_locales="$(locale -a 2>/dev/null || true)"
+    case "$_avail_locales" in
+      *en_US.UTF-8*|*en_US.utf8*) LANG="en_US.UTF-8" ;;
+      *C.UTF-8*|*C.utf8*) LANG="C.UTF-8" ;;
+      *) LANG="${LANG:-C}" ;;
+    esac
+    unset _avail_locales
+  else
+    LANG="C.UTF-8"
+  fi
+fi
+export LANG
 
 # Less configuration
 export LESS='-R -f -X -i -P ?f%f:(stdin). ?lb%lb?L/%L.. [?eEOF:?pb%pb\%..]'
@@ -48,7 +57,7 @@ export LS_COLORS="${LS_COLORS:-di=34:ln=35:so=32:pi=33:ex=31:bd=46;34:cd=43;34:s
 
 # Tool-specific configuration
 export TMUX_HOME="$DOTPATH/tmux"
-export TMUX_TMPDIR="$XDG_RUNTIME_DIR"
+export TMUX_TMPDIR="${XDG_RUNTIME_DIR:-/tmp}"
 export GHQ_ROOT="${GHQ_ROOT:-$HOME/Projects}"
 export GOPATH="${GOPATH:-$XDG_DATA_HOME/go}"
 export NODE_REPL_HISTORY="$XDG_DATA_HOME/node_repl_history"
@@ -61,11 +70,6 @@ for _xdg_dir in "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"; do
   [ -d "$_xdg_dir" ] || mkdir -p "$_xdg_dir"
 done
 unset _xdg_dir
-
-if [ ! -d "$XDG_RUNTIME_DIR" ]; then
-  mkdir -p "$XDG_RUNTIME_DIR"
-  chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
-fi
 
 # Configure fzf defaults if available.
 export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:---extended --ansi --multi}"
@@ -86,11 +90,14 @@ _path_prepend() {
   fi
 }
 
+_path_prepend /usr/local/sbin
 _path_prepend /usr/local/bin
+_path_prepend /opt/homebrew/sbin
 _path_prepend /opt/homebrew/bin
-_path_prepend "$DOTPATH/bin"
+_path_prepend "$XDG_DATA_HOME/mise/shims"
 _path_prepend "$HOME/.local/bin"
 _path_prepend "$HOME/bin"
+_path_prepend "$DOTPATH/bin"
 export PATH
 
 unset -f _path_prepend
