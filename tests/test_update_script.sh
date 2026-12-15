@@ -99,6 +99,7 @@ test_readme_update() {
   local test_name="README.md full update"
   local temp_readme="$TEST_DIR/README.md"
   cp "tests/fixtures/README.md" "$temp_readme"
+  chmod 644 "$temp_readme"
 
   local expected_section_content
   expected_section_content=$(cat <<'EOF'
@@ -143,6 +144,16 @@ EOF
   fi
   assert_contains "$temp_readme" "## Another Section" "Unaffected following section check"
   assert_contains "$temp_readme" "# My Project" "Unaffected preceding section check"
+
+  case "$(ls -l "$temp_readme")" in
+    -rw-r--r--*)
+      assert_pass "README.md file permissions (0644) preserved after update"
+      ;;
+    *)
+      echo "Unexpected permissions after update: $(ls -l "$temp_readme")"
+      assert_fail "README.md file permissions (0644) preserved after update"
+      ;;
+  esac
 }
 
 test_check_mode_fixtures() {

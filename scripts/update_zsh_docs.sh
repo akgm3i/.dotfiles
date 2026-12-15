@@ -161,7 +161,11 @@ update_readme() {
     return 1
   fi
 
-  mv "$temp_readme" "$readme_file"
+  if ! cat "$temp_readme" > "$readme_file"; then
+    rm -f "$temp_readme"
+    return 1
+  fi
+  rm -f "$temp_readme"
 }
 
 check_readme() {
