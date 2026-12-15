@@ -9,10 +9,12 @@ has() {
 
 # reload resets Completion function
 reload() {
-    local f
-    f=($ZDOTDIR/completion/*(.))
-    unfunction $f:t 2>/dev/null
-    autoload -U $f:t
+    local -a f
+    f=("$ZDOTDIR"/completions/*(N.))
+    if (( ${#f} )); then
+        unfunction "${(@)f:t}" 2>/dev/null
+        autoload -Uz "${(@)f:t}"
+    fi
 }
 
 # is_login_shell returns true if current shell is first shell
@@ -24,21 +26,6 @@ is_login_shell() {
 is_git_repo() {
     git rev-parse --is-inside-work-tree &>/dev/null
     return $status
-}
-
-# is_screen_running returns true if GNU screen is running
-is_screen_running() {
-    [[ -n $STY ]]
-}
-
-# is_tmux_runnning returns true if tmux is running
-is_tmux_runnning() {
-    [[ -n $TMUX ]]
-}
-
-# is_screen_or_tmux_running returns true if GNU screen or tmux is running
-is_screen_or_tmux_running() {
-    is_screen_running || is_tmux_runnning
 }
 
 # shell_has_started_interactively returns true if the current shell is
@@ -63,7 +50,6 @@ os_detect() {
     case "$(ostype)" in
         *'linux'*)  PLATFORM='linux'   ;;
         *'darwin'*) PLATFORM='osx'     ;;
-        *'bsd'*)    PLATFORM='bsd'     ;;
         *)          PLATFORM='unknown' ;;
     esac
 }
@@ -89,20 +75,15 @@ is_linux() {
     fi
 }
 
-# is_bsd returns true if running OS is FreeBSD
-is_bsd() {
-    os_detect
-    if [[ $PLATFORM == "bsd" ]]; then
-        return 0
-    else
-        return 1
-    fi
+# is_wsl returns true if running inside Windows Subsystem for Linux
+is_wsl() {
+    [[ -n "${WSL_DISTRO_NAME:-}" || -r /proc/sys/fs/binfmt_misc/WSLInterop ]]
 }
 
 # get_os returns OS name of the platform that is running
 get_os() {
     local os
-    for os in osx linux bsd; do
+    for os in osx linux; do
         if is_$os; then
             echo $os
         fi

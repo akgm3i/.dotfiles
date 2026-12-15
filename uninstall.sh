@@ -23,17 +23,18 @@ remove_symlinks() {
 
     local symlinks=(
         "$XDG_CONFIG_HOME/git"
-        "$XDG_CONFIG_HOME/tmux"
         "$XDG_CONFIG_HOME/sheldon"
         "$XDG_CONFIG_HOME/zsh"
         "$XDG_CONFIG_HOME/mise"
         "$XDG_CONFIG_HOME/gh"
         "$XDG_CONFIG_HOME/npm"
         "$XDG_CONFIG_HOME/iterm2"
-        "$XDG_CONFIG_HOME/bash"
         "$HOME/.bashrc"
         "$HOME/.bash_profile"
         "$HOME/.zshenv"
+        # Legacy symlinks (cleaned up if still present)
+        "$XDG_CONFIG_HOME/tmux"
+        "$XDG_CONFIG_HOME/bash"
     )
 
     for link in "${symlinks[@]}"; do
