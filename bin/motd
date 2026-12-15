@@ -3,8 +3,9 @@
 # This script displays a motd.
 #
 
-()
-{
+() {
+    setopt local_options no_bg_nice
+
     # --- Definitions ---
     local lspider_body sspider_body
     lspider_body=$(cat << 'EOF'
@@ -50,76 +51,215 @@ EOF
 EOF
 )
 
-    # Load zsh colors
+    # Load zsh colors and fast builtin modules
     autoload -Uz colors && colors
+    zmodload -F zsh/datetime p:EPOCHSECONDS 2>/dev/null || true
+    zmodload -F zsh/stat b:zstat 2>/dev/null || true
 
-    # --- Helper Functions for System Info ---
+    local motd_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/motd"
+    local cache_ttl=3600
+    local now_ts=${EPOCHSECONDS:-$(date +%s)}
+
+    # --- Helper Functions ---
+    _file_mtime() {
+        local -a mtime
+        if (( $+builtins[zstat] )); then
+            zstat -A mtime +mtime -- "$1" 2>/dev/null && print -r -- "${mtime[1]:-0}" && return
+        fi
+        if [[ "$OSTYPE" == darwin* ]]; then
+            stat -f %m "$1" 2>/dev/null || print -r -- 0
+        else
+            stat -c %Y "$1" 2>/dev/null || print -r -- 0
+        fi
+    }
+
+    _cache_is_stale() {
+        local cache_file="$1" cache_mtime=0
+        [[ -f "$cache_file" ]] && cache_mtime=$(_file_mtime "$cache_file")
+        (( now_ts - cache_mtime > cache_ttl ))
+    }
+
+    _write_cache() {
+        local cache_file="$1"
+        shift
+        mkdir -p "${cache_file:h}" 2>/dev/null || return
+        local tmp_file="${cache_file}.tmp.$$"
+        print -rl -- "$@" > "$tmp_file" && mv -f "$tmp_file" "$cache_file"
+    }
+
+    _run_refresh() {
+        if [[ "${MOTD_SYNC_REFRESH:-0}" == "1" ]]; then
+            "$@" </dev/null >/dev/null 2>&1 || true
+        elif [[ "${MOTD_NO_ASYNC:-0}" != "1" ]]; then
+            ("$@") </dev/null >/dev/null 2>&1 &!
+        fi
+    }
+
+    _refresh_apt_cache() {
+        local cache_file="$1" updates num_u="" num_s=""
+        updates=$(/usr/lib/update-notifier/apt-check 2>&1) || return 1
+        IFS=';' read -r num_u num_s <<< "$updates"
+        if [[ "$num_u" == <-> && "$num_s" == <-> ]]; then
+            _write_cache "$cache_file" "$num_u" "$num_s"
+        fi
+    }
+
+    _refresh_brew_cache() {
+        local cache_file="$1" brew_out num_outdated=0 line
+        brew_out=$(brew outdated --quiet 2>/dev/null) || return 1
+        if [[ -n "$brew_out" ]]; then
+            for line in "${(@f)brew_out}"; do
+                [[ -z "$line" ]] && continue
+                [[ "$line" == [A-Za-z0-9@._+/-]* ]] || return 1
+                (( num_outdated++ ))
+            done
+        fi
+        _write_cache "$cache_file" "$num_outdated"
+    }
+
+    _refresh_mise_cache() {
+        local cache_file="$1" mise_out ver_out num_outdated=0 self_update=0 line
+        mise_out=$(mise outdated --no-header 2>/dev/null) || return 1
+        ver_out=$(mise version 2>&1) || return 1
+        [[ "$ver_out" == *[0-9]* ]] || return 1
+        if [[ -n "$mise_out" ]]; then
+            for line in "${(@f)mise_out}"; do
+                [[ -z "$line" ]] && continue
+                [[ "$line" == [[:alnum:]_:@./-]* ]] || return 1
+                (( num_outdated++ ))
+            done
+        fi
+        if [[ "$ver_out" == *available* ]]; then
+            self_update=1
+        fi
+        _write_cache "$cache_file" "$num_outdated" "$self_update"
+    }
+
     _get_mem_info() {
-        if (( $+functions[is_linux] )) && is_linux && (( $+commands[free] )); then
+        if [[ "$OSTYPE" == linux* ]] && (( $+commands[free] )); then
             free -h | awk 'NR==2{printf "%s/%s", $3, $2}'
-        elif (( $+functions[is_osx] )) && is_osx && (( $+commands[top] )); then
-            top -l 1 | grep "PhysMem:" | awk '{print $2 " used, " $6 " unused"}'
+        elif [[ "$OSTYPE" == darwin* ]] && (( $+commands[vm_stat] && $+commands[sysctl] )); then
+            local total_bytes
+            total_bytes=$(sysctl -n hw.memsize 2>/dev/null) || return
+            vm_stat 2>/dev/null | awk -v total="$total_bytes" '
+                NR==1 && match($0, /[0-9]+/) { page_size = substr($0, RSTART, RLENGTH) + 0 }
+                /^Anonymous pages:/              { gsub(/\./, "", $3); anon = $3 + 0 }
+                /^Pages purgeable:/              { gsub(/\./, "", $3); purge = $3 + 0 }
+                /^Pages wired down:/             { gsub(/\./, "", $4); wired = $4 + 0 }
+                /^Pages occupied by compressor:/ { gsub(/\./, "", $5); comp = $5 + 0 }
+                END {
+                    if (page_size > 0 && total > 0) {
+                        used = (anon - purge + wired + comp) * page_size
+                        if (used < 0) used = 0
+                        printf "%.1fGi/%.1fGi", used / 1073741824, total / 1073741824
+                    }
+                }
+            '
         fi
     }
 
     _get_disk_info() {
         if (( $+commands[df] )); then
-            df -h / | awk 'NR==2{printf "%s/%s (%s)", $3, $2, $5}'
+            df -Ph / | awk 'NR==2{printf "%s/%s (%s)", $3, $2, $5}'
         fi
     }
 
     _get_pkg_info() {
-        if (( $+functions[is_linux] )) && is_linux && [[ -x /usr/lib/update-notifier/apt-check ]]; then
-            local updates
-            updates=$(/usr/lib/update-notifier/apt-check 2>&1)
-            local num_updates=$(echo "$updates" | cut -d';' -f1)
-            local num_security=$(echo "$updates" | cut -d';' -f2)
-            if (( num_updates > 0 || num_security > 0 )); then
-                echo "${fg_bold[yellow]}${num_updates} updates, ${num_security} security updates${reset_color}"
+        if [[ "$OSTYPE" == linux* ]] && [[ -x /usr/lib/update-notifier/apt-check ]]; then
+            local cache_file="${motd_cache_dir}/apt_status"
+            if [[ -r "$cache_file" ]]; then
+                local num_updates="" num_security=""
+                {
+                    IFS= read -r num_updates || true
+                    IFS= read -r num_security || true
+                } < "$cache_file"
+                if [[ "$num_updates" == <-> && "$num_security" == <-> ]] \
+                    && (( num_updates > 0 || num_security > 0 )); then
+                    print -r -- "${fg_bold[yellow]}${num_updates} updates, ${num_security} security updates${reset_color}"
+                fi
             fi
-        elif (( $+functions[is_osx] )) && is_osx && (( $+commands[brew] )); then
-            local num_outdated
-            num_outdated=$(brew outdated | wc -l | tr -d ' ')
-            if (( num_outdated > 0 )); then
-                echo "${fg_bold[yellow]}${num_outdated} packages can be updated${reset_color}"
+            if _cache_is_stale "$cache_file"; then
+                _run_refresh _refresh_apt_cache "$cache_file"
             fi
+        elif [[ "$OSTYPE" == darwin* ]] && (( $+commands[brew] )); then
+            local cache_file="${motd_cache_dir}/brew_status"
+            if [[ -r "$cache_file" ]]; then
+                local num_outdated=""
+                IFS= read -r num_outdated < "$cache_file" || true
+                if [[ "$num_outdated" == <-> ]] && (( num_outdated > 0 )); then
+                    print -r -- "${fg_bold[yellow]}${num_outdated} packages can be updated${reset_color}"
+                fi
+            fi
+            if _cache_is_stale "$cache_file"; then
+                _run_refresh _refresh_brew_cache "$cache_file"
+            fi
+        fi
+    }
+
+    _get_mise_info() {
+        (( $+commands[mise] )) || return
+
+        local cache_file="${motd_cache_dir}/mise_status"
+        if [[ -r "$cache_file" ]]; then
+            local cached_outdated="" cached_self_update=""
+            {
+                IFS= read -r cached_outdated || true
+                IFS= read -r cached_self_update || true
+            } < "$cache_file"
+
+            local -a mise_updates
+            if [[ "$cached_outdated" == <-> ]] && (( cached_outdated > 0 )); then
+                mise_updates+=("${fg_bold[yellow]}${cached_outdated} packages can be updated${reset_color}")
+            fi
+            if [[ "$cached_self_update" == "1" ]]; then
+                mise_updates+=("${fg_bold[red]}mise self-update is available${reset_color}")
+            fi
+            if (( ${#mise_updates} > 0 )); then
+                print -r -- "${(j/, /)mise_updates}"
+            fi
+        fi
+
+        if _cache_is_stale "$cache_file"; then
+            _run_refresh _refresh_mise_cache "$cache_file"
         fi
     }
 
     _get_git_info() {
         local repo_path="${DOTPATH:-$HOME/.dotfiles}"
-        if ! git -C "$repo_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-            return
-        fi
+        [[ -d "$repo_path" ]] || return
+        git -C "$repo_path" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return
 
         local fetch_head_file last_fetch_time=0
         fetch_head_file=$(git -C "$repo_path" rev-parse --git-path FETCH_HEAD 2>/dev/null)
-        [[ "$fetch_head_file" == /* ]] || fetch_head_file="$repo_path/$fetch_head_file"
+        if [[ -n "$fetch_head_file" ]]; then
+            [[ "$fetch_head_file" == /* ]] || fetch_head_file="$repo_path/$fetch_head_file"
+            [[ -f "$fetch_head_file" ]] && last_fetch_time=$(_file_mtime "$fetch_head_file")
+        fi
 
-        if [[ -f "$fetch_head_file" ]] && command -v stat >/dev/null; then
-            if [[ "$(uname)" == "Darwin" ]]; then
-                last_fetch_time=$(stat -f %m "$fetch_head_file")
-            else
-                last_fetch_time=$(stat -c %Y "$fetch_head_file")
+        if [[ "${MOTD_NO_ASYNC:-0}" != "1" ]] && (( now_ts - last_fetch_time > cache_ttl )); then
+            (git -C "$repo_path" fetch --quiet origin </dev/null >/dev/null 2>&1 &!)
+        fi
+
+        local remote_ref="" local_branch=""
+        remote_ref=$(git -C "$repo_path" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null) || remote_ref=""
+        if [[ -z "$remote_ref" ]]; then
+            if git -C "$repo_path" rev-parse --verify --quiet origin/master >/dev/null 2>&1; then
+                remote_ref="origin/master"
+            elif git -C "$repo_path" rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+                remote_ref="origin/main"
             fi
         fi
-
-        local current_time
-        current_time=$(date +%s)
-
-        if (( current_time - last_fetch_time > 3600 )); then
-            (git -C "$repo_path" fetch origin refs/heads/master:refs/remotes/origin/master >/dev/null 2>&1 &)
-        fi
+        local_branch="${remote_ref#origin/}"
 
         local local_changes
-        local_changes=$(git -C "$repo_path" status --porcelain)
+        local_changes=$(git -C "$repo_path" status --porcelain 2>/dev/null)
 
         local ahead=0 behind=0 counts
-
-        if git -C "$repo_path" rev-parse --verify --quiet master >/dev/null \
-            && git -C "$repo_path" rev-parse --verify --quiet origin/master >/dev/null \
-            && counts=$(git -C "$repo_path" rev-list --left-right --count origin/master...master 2>/dev/null); then
-            read behind ahead <<< "$counts"
+        if [[ -n "$remote_ref" && -n "$local_branch" ]] \
+            && git -C "$repo_path" rev-parse --verify --quiet "$local_branch" >/dev/null 2>&1 \
+            && git -C "$repo_path" rev-parse --verify --quiet "$remote_ref" >/dev/null 2>&1 \
+            && counts=$(git -C "$repo_path" rev-list --left-right --count "${remote_ref}...${local_branch}" 2>/dev/null); then
+            read -r behind ahead <<< "$counts"
         fi
 
         if [[ -z "$local_changes" && "$ahead" -eq 0 && "$behind" -eq 0 ]]; then
@@ -137,18 +277,18 @@ EOF
             status_parts+=("${fg[yellow]}Ahead by $ahead${reset_color}")
         fi
 
-        # Join with commas and print
-        echo "${(j/, /)status_parts}"
+        print -r -- "${(j/, /)status_parts}"
     }
 
     # --- Get System Info ---
-    local mem_info disk_info pkg_info git_status
+    local mem_info disk_info pkg_info mise_info git_status
     mem_info=$(_get_mem_info)
     disk_info=$(_get_disk_info)
     pkg_info=$(_get_pkg_info)
+    mise_info=$(_get_mise_info)
     git_status=$(_get_git_info)
 
-    local os_info system_info uptime_info display_value
+    local os_info="" system_info uptime_info display_value
     if (( $+commands[lsb_release] )); then
         os_info=$(lsb_release -d 2>/dev/null | awk -F'\t' '{print $2}')
     fi
@@ -156,6 +296,9 @@ EOF
         os_info="$(sw_vers -productName) $(sw_vers -productVersion)"
     fi
     os_info=${os_info:-$(uname -s)}
+    if [[ -n "${WSL_DISTRO_NAME:-}" || -r /proc/sys/fs/binfmt_misc/WSLInterop ]]; then
+        [[ "$os_info" == *WSL* ]] || os_info+=" (WSL)"
+    fi
 
     system_info=$(uname -srm 2>/dev/null || uname -s)
 
@@ -166,25 +309,6 @@ EOF
     uptime_info=${uptime_info:-unknown}
 
     display_value=${DISPLAY:-"-"}
-
-    # Get mise outdated info
-    if (( $+commands[mise] )); then
-        local -a mise_updates
-        local num_outdated
-        num_outdated=$(mise outdated 2>/dev/null | grep -c . || true)
-        if (( num_outdated > 0 )); then
-            mise_updates+=("${fg_bold[yellow]}${num_outdated} packages can be updated${reset_color}")
-        fi
-
-        # Get mise self-update info
-        if (mise version 2>&1 | grep -q 'available'); then
-            mise_updates+=("${fg_bold[red]}mise self-update is available${reset_color}")
-        fi
-
-        if (( ${#mise_updates} > 0 )); then
-            local mise_info="${(j/, /)mise_updates}"
-        fi
-    fi
 
     # --- Prepare MOTD data ---
     local -a labels values
@@ -198,8 +322,8 @@ EOF
         "Uptime"
     )
     values=(
-        "$(whoami)"
-        "$(hostname)"
+        "${USER:-$(whoami)}"
+        "${HOST:-$(hostname)}"
         "$ZSH_VERSION"
         "$display_value"
         "$os_info"
@@ -215,17 +339,14 @@ EOF
         labels+=("Disk (/)")
         values+=("$disk_info")
     fi
-
     if [[ -n "$git_status" ]]; then
         labels+=("Dotfiles")
         values+=("$git_status")
     fi
-
     if [[ -n "$mise_info" ]]; then
         labels+=("Mise")
         values+=("$mise_info")
     fi
-
     if [[ -n "$pkg_info" ]]; then
         labels+=("Packages")
         values+=("$pkg_info")
@@ -238,69 +359,24 @@ EOF
     for label in "${labels[@]}"; do
         (( ${#label} > max_label_width )) && max_label_width=${#label}
     done
-
-    # Add 2 characters for padding after the longest label.
     (( max_label_width += 1 ))
 
     local i
     for ((i = 1; i <= ${#labels}; i++)); do
-        motd+=("$(printf "${fg_bold[cyan]}%-${max_label_width}s: ${fg_bold[magenta]}%s${reset_color}" "${labels[$i]}" "${values[$i]}")")
+        motd+=("${fg_bold[cyan]}${(mr:max_label_width:)labels[i]}: ${fg_bold[magenta]}${values[i]}${reset_color}")
     done
 
-    # --- Helper Functions ---
+    # --- Color Bars ---
+    local normal_colors="" bright_colors="" color_name
+    for color_name in black red green yellow blue magenta cyan white; do
+        normal_colors+="${fg[$color_name]}██"
+        bright_colors+="${fg_bold[$color_name]}██"
+    done
+    normal_colors+="${reset_color}"
+    bright_colors+="${reset_color}"
 
-    # Escape backslashes for echo -e.
-    _escape_for_echo() {
-        # Replace every backslash with a double backslash.
-        print -r -- "${1//\\/\\\\}"
-    }
-
-    # Get the visible width of a string (stripping ANSI codes).
-    _get_string_width() {
-        local rendered_line
-        rendered_line=$(print -nrP -- "$1")
-        echo ${#rendered_line}
-    }
-
-    # Get the maximum width from a multi-line string.
-    _get_max_width() {
-        # Return 0 if input is empty.
-        if [[ -z "$1" ]]; then
-            echo 0
-            return
-        fi
-
-        local max_width=0 line width
-        # Use a while-read loop for robustness instead of parameter expansion.
-        while IFS= read -r line; do
-            width=$(_get_string_width "$line")
-            (( width > max_width )) && max_width=$width
-        done <<< "$1"
-        echo $max_width
-    }
-
-    # --- ANSI Color Functions ---
-    # Generate a line of ANSI colors for display.
-    _generate_color_line() {
-        local normal_colors=""
-        local bright_colors=""
-        local color_name
-
-        # Normal foreground colors (0-7)
-        for color_name in black red green yellow blue magenta cyan white; do
-            normal_colors+="${fg[$color_name]}██"
-        done
-        # Bright/bold foreground colors (8-15)
-        for color_name in black red green yellow blue magenta cyan white; do
-            bright_colors+="${fg_bold[$color_name]}██"
-        done
-
-        print -r -- "${normal_colors}${reset_color}"
-        print -r -- "${bright_colors}${reset_color}"
-    }
-
-     # --- Main Logic --s
-     # Select the appropriate spider based on terminal height.
+    # --- Main Logic ---
+    # Select the appropriate spider based on terminal height.
     local spider_art spider_thread_art
     local lspider_height=${#${(f)lspider_body}}
     local sspider_height=${#${(f)sspider_body}}
@@ -320,47 +396,50 @@ EOF
     # --- Calculate Dimensions ---
     local display_height=$((LINES - prompt_margin))
     local art_margin=2
-    local art_width=$(( $(_get_max_width "$spider_art") + art_margin * 2 ))
+    local -a art_lines
+    art_lines=("${(@f)spider_art}")
+    local max_art_width=0 art_line
+    for art_line in "${art_lines[@]}"; do
+        (( ${(m)#art_line} > max_art_width )) && max_art_width=${(m)#art_line}
+    done
+    local art_width=$(( max_art_width + art_margin * 2 ))
     local message_margin=4
-    local message_width=$((COLUMNS - art_width - message_margin * 2))
 
     # --- Prepare Content ---
-    local art_lines=("${(@f)spider_art}")
     local art_height=${#art_lines}
     local thread_height=$((display_height - art_height))
     local message_padding_top=$(( (display_height - ${#motd}) / 2 ))
+    local art_margin_str="${(l:art_margin:: :)""}"
+    local message_margin_str="${(l:message_margin:: :)""}"
 
-    # --- Draw Content ---
-    # Pre-generate color bars to be used in the loop.
-    local -a color_bars
-    color_bars=("${(@f)$(_generate_color_line)}")
-
-    local i=1
-    local art_pane message_pane
+    # --- Draw Content (Buffered) ---
+    local out=""
+    local art_line_index message_line_index raw_art art_pane message_pane
     for ((i = 1; i <= display_height; i++)); do
-        # Art Pane
-        art_pane=""
         if (( i > thread_height )); then
-            local art_line_index=$((i - thread_height))
+            art_line_index=$((i - thread_height))
             if (( art_line_index <= art_height )); then
-                 art_pane="$(printf "%*s" $art_margin "")$(_escape_for_echo "${art_lines[art_line_index]}")"
+                raw_art="${art_margin_str}${art_lines[art_line_index]}"
+            else
+                raw_art=""
             fi
         else
-            art_pane="$(printf "%*s" $art_margin "")$(_escape_for_echo "${spider_thread_art}")"
+            raw_art="${art_margin_str}${spider_thread_art}"
         fi
-        art_pane="$(printf "%-${art_width}s" "$art_pane")"
+        art_pane="${(mr:art_width:)raw_art}"
 
-        # Message Pane
         message_pane=""
-        local message_line_index=$((i - message_padding_top))
+        message_line_index=$((i - message_padding_top))
         if (( message_line_index > 0 && message_line_index <= ${#motd} )); then
-            message_pane="$(printf "%*s" $message_margin "")${motd[message_line_index]}"
+            message_pane="${message_margin_str}${motd[message_line_index]}"
         elif (( message_line_index == ${#motd} + 3 )); then
-            message_pane="$(printf "%*s" $message_margin "")${color_bars[1]}"
+            message_pane="${message_margin_str}${normal_colors}"
         elif (( message_line_index == ${#motd} + 4 )); then
-            message_pane="$(printf "%*s" $message_margin "")${color_bars[2]}"
+            message_pane="${message_margin_str}${bright_colors}"
         fi
 
-        echo -e "${art_pane}${message_pane}"
+        out+="${art_pane}${message_pane}"$'\n'
     done
+
+    print -rn -- "$out"
 }

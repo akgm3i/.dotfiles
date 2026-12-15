@@ -34,6 +34,22 @@ assert_contains_path() {
   esac
 }
 
+assert_contains() {
+  local haystack="$1"
+  local needle="$2"
+  local test_name="$3"
+
+  case "$haystack" in
+    *"$needle"*)
+      printf 'PASS: %s\n' "$test_name"
+      ;;
+    *)
+      printf 'FAIL: %s\nexpected substring: %s\n' "$test_name" "$needle" >&2
+      exit 1
+      ;;
+  esac
+}
+
 run_isolated_env() {
   local home="$1"
   shift
@@ -189,5 +205,56 @@ test_bash_startup() {
     "bash keeps standard ls and cat working when eza and bat are absent"
 }
 
+test_motd_smoke() {
+  if ! command -v zsh >/dev/null 2>&1; then
+    printf 'SKIP: zsh is not installed\n'
+    return
+  fi
+
+  local home output wsl_output mise_output
+  home="$TEST_DIR/motd-home"
+  mkdir -p "$home/bin" "$home/.cache/motd"
+
+  output="$(run_isolated_env "$home" MOTD_NO_ASYNC=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
+  assert_contains "$output" "User" "motd outputs User label"
+  assert_contains "$output" "OS" "motd outputs OS label"
+
+  wsl_output="$(run_isolated_env "$home" MOTD_NO_ASYNC=1 WSL_DISTRO_NAME=Ubuntu LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
+  assert_contains "$wsl_output" "(WSL)" "motd appends (WSL) when WSL_DISTRO_NAME is set"
+
+  printf '#!/usr/bin/env sh\nexit 0\n' > "$home/bin/mise"
+  chmod +x "$home/bin/mise"
+  printf '3\n1\n' > "$home/.cache/motd/mise_status"
+  mise_output="$(run_isolated_env "$home" PATH="$home/bin:$PATH" MOTD_NO_ASYNC=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
+  assert_contains "$mise_output" "3 packages can be updated" "motd renders cached mise outdated count"
+  assert_contains "$mise_output" "mise self-update is available" "motd renders cached mise self-update notice"
+
+  # Expired cache must NOT be overwritten with 0 when mise refresh fails.
+  printf '#!/usr/bin/env sh\nexit 1\n' > "$home/bin/mise"
+  chmod +x "$home/bin/mise"
+  touch -t 202001010000 "$home/.cache/motd/mise_status"
+  run_isolated_env "$home" PATH="$home/bin:$PATH" MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '3\n1')" "$(cat "$home/.cache/motd/mise_status")" \
+    "motd preserves previous valid mise cache when refresh fails"
+
+  # Valid refresh updates expired cache cleanly.
+  cat > "$home/bin/mise" <<'EOF'
+#!/usr/bin/env sh
+case "${1:-}" in
+  outdated)
+    printf 'node  22  22.1.0  22.2.0\nfd    10  10.2.0  10.3.0\n'
+    ;;
+  version)
+    printf '2026.12.6 macos-x64 (latest: 2026.12.7 available)\n'
+    ;;
+esac
+EOF
+  chmod +x "$home/bin/mise"
+  run_isolated_env "$home" PATH="$home/bin:$PATH" MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '2\n1')" "$(cat "$home/.cache/motd/mise_status")" \
+    "motd updates expired mise cache when refresh succeeds"
+}
+
 test_zsh_startup
 test_bash_startup
+test_motd_smoke
