@@ -46,7 +46,7 @@ jobs:
         shell: bash
         run: |
           for file in zsh/.zshenv zsh/.zshrc zsh/*.zsh bin/motd; do
-            zsh -n "$file"
+            zsh -n "$file" || exit 1
           done
 
       - name: Run test suites

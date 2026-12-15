@@ -127,7 +127,7 @@ EOF
   # Use awk to replace the content in README.md and verify heading count
   ZSH_DOCS_CONTENT="$full_docs" awk '
     BEGIN { in_section = 0; section_count = 0 }
-    /^## Zsh設定/ {
+    /^## Zsh設定[[:space:]]*$/ {
       print;
       print ENVIRON["ZSH_DOCS_CONTENT"];
       print "";

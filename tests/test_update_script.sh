@@ -195,6 +195,15 @@ test_heading_count_validation() {
     assert_pass "--check fails when target heading is absent"
   fi
 
+  local prefix_heading_readme="$TEST_DIR/README.prefix_heading.md"
+  printf '# Title\n\n## Zsh設定メモ\nnotes\n' > "$prefix_heading_readme"
+
+  if ./scripts/update_zsh_docs.sh --check "tests/fixtures/plugins.toml" "tests/fixtures/30_aliases.zsh" "$prefix_heading_readme" 2>/dev/null; then
+    assert_fail "--check fails when only a prefix-matching heading exists"
+  else
+    assert_pass "--check fails when only a prefix-matching heading exists"
+  fi
+
   local dup_heading_readme="$TEST_DIR/README.dup_heading.md"
   printf '# Title\n\n## Zsh設定\n\n## Zsh設定\n' > "$dup_heading_readme"
 
