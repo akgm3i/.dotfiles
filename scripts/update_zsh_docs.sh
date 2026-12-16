@@ -10,7 +10,9 @@ cleanup_temp_files() {
     [ -n "$f" ] && rm -f "$f"
   done
 }
-trap cleanup_temp_files EXIT INT TERM
+trap cleanup_temp_files EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 usage() {
   cat >&2 <<EOF

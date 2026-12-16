@@ -212,6 +212,53 @@ EOF
   else
     assert_fail "Write-back failure cleans up temporary files"
   fi
+
+  # Verify SIGTERM sent to the parent update script mid-generation exits non-zero,
+  # preserves original README content and mode, and cleans up temporary files.
+  local term_dir="$TEST_DIR/term_interrupt"
+  local term_bin="$TEST_DIR/term_awk_bin"
+  local pid_file="$TEST_DIR/update_script.pid"
+  local flag_file="$TEST_DIR/term_sent.flag"
+  local real_awk
+  real_awk="$(command -v awk)"
+  mkdir -p "$term_dir" "$term_bin"
+  cp "tests/fixtures/README.md" "$term_dir/README.md"
+  chmod 640 "$term_dir/README.md"
+
+  cat > "$term_bin/awk" <<EOF
+#!/usr/bin/env sh
+if [ ! -e "$flag_file" ] && [ -r "$pid_file" ]; then
+  : > "$flag_file"
+  kill -TERM "\$(cat "$pid_file")" 2>/dev/null || true
+fi
+exec "$real_awk" "\$@"
+EOF
+  chmod +x "$term_bin/awk"
+
+  local term_rc=0
+  # shellcheck disable=SC2016
+  PATH="$term_bin:$PATH" sh -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ \
+    "$pid_file" ./scripts/update_zsh_docs.sh "tests/fixtures/plugins.toml" "tests/fixtures/30_aliases.zsh" "$term_dir/README.md" 2>/dev/null || term_rc=$?
+
+  if [ "$term_rc" -ne 0 ]; then
+    assert_pass "SIGTERM during generation exits non-zero ($term_rc)"
+  else
+    assert_fail "SIGTERM during generation exits non-zero"
+  fi
+
+  if diff -u "tests/fixtures/README.md" "$term_dir/README.md" >/dev/null && [ "$(get_mode "$term_dir/README.md")" = "640" ]; then
+    assert_pass "SIGTERM during generation preserves original README content and mode (640)"
+  else
+    assert_fail "SIGTERM during generation preserves original README content and mode (640)"
+  fi
+
+  local term_leftover_tmp
+  term_leftover_tmp="$(find "$term_dir" -maxdepth 1 -name '.README.md.tmp.*' | wc -l | tr -d ' ')"
+  if [ "$term_leftover_tmp" = "0" ]; then
+    assert_pass "SIGTERM during generation cleans up temporary files"
+  else
+    assert_fail "SIGTERM during generation cleans up temporary files"
+  fi
 }
 
 test_check_mode_fixtures() {
