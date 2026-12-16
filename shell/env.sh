@@ -134,6 +134,20 @@ else
   unset _first_gopath
 fi
 
+# Preserve an already-activated Python virtual environment ahead of global tool paths.
+_active_venv_bin=""
+if [ -n "${VIRTUAL_ENV:-}" ]; then
+  _venv_candidate="${VIRTUAL_ENV%/}/bin"
+  if [ -d "$_venv_candidate" ]; then
+    case ":$PATH:" in
+      *":$_venv_candidate:"*)
+        _active_venv_bin="$_venv_candidate"
+        ;;
+    esac
+  fi
+  unset _venv_candidate
+fi
+
 _path_prepend /usr/local/sbin
 _path_prepend /usr/local/bin
 _path_prepend /opt/homebrew/sbin
@@ -146,7 +160,10 @@ _path_prepend "$XDG_DATA_HOME/mise/shims" always
 _path_prepend "$HOME/.local/bin"
 _path_prepend "$HOME/bin"
 _path_prepend "$DOTPATH/bin"
+if [ -n "$_active_venv_bin" ]; then
+  _path_prepend "$_active_venv_bin"
+fi
 export PATH
 
-unset _go_bin
+unset _go_bin _active_venv_bin
 unset -f _path_prepend

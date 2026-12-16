@@ -121,7 +121,7 @@ Bash は `sheldon` を必要としないシンプルなスタンドアロン構�
 ## シェル環境・履歴・ローカル秘密設定
 
 - **言語ツール bin の `PATH` 優先順位 (`shell/env.sh`)**:
-  - `DOTPATH/bin` > `~/bin` > `~/.local/bin` > `mise/shims` > `${CARGO_HOME:-$MISE_CARGO_HOME}/bin`（既存の `~/.cargo/bin` がある場合は続けて追加） > `$XDG_DATA_HOME/npm/bin` > `${GOBIN:-${GOPATH%%:*}/bin}` > Homebrew / システム `PATH` の順で解決する。
+  - 有効化済みの仮想環境（`$VIRTUAL_ENV/bin`）がある場合は先頭を維持し、以降は `DOTPATH/bin` > `~/bin` > `~/.local/bin` > `mise/shims` > `${CARGO_HOME:-$MISE_CARGO_HOME}/bin`（既存の `~/.cargo/bin` がある場合は続けて追加） > `$XDG_DATA_HOME/npm/bin` > `${GOBIN:-${GOPATH%%:*}/bin}` > Homebrew / システム `PATH` の順で解決する。
   - `CARGO_HOME` / `RUSTUP_HOME` 自体は未設定時に上書きしないため、既存の `~/.cargo` や `~/.rustup` 環境とも共存する（外部で `CARGO_HOME` または `MISE_CARGO_HOME` を指定した場合はそのパスを優先する）。
 - **Zsh キーバインド・`fzf` 統合 (`zsh/20_keybinds.zsh`)**:
   - ZLE 有効な対話シェルかつ `fzf` 0.48+ の環境では `fzf --zsh` により `Ctrl-R`（履歴）・`Ctrl-T`（ファイル）・`Alt-C`（ディレクトリ移動）・`**<Tab>`（`fzf-completion`）が有効になる（旧版 `fzf` 環境では安全な `Ctrl-R` フォールバックが動作する）。

@@ -56,6 +56,7 @@ run_isolated_env() {
   env -u DOTPATH -u ZDOTDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME \
     -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_RUNTIME_DIR -u LC_ALL -u WSL_DISTRO_NAME \
     -u GOPATH -u GOBIN -u CARGO_HOME -u RUSTUP_HOME -u MISE_CARGO_HOME -u MISE_RUSTUP_HOME \
+    -u VIRTUAL_ENV \
     HOME="$home" "$@"
 }
 
@@ -157,6 +158,23 @@ test_zsh_startup() {
   )"
   assert_eq "$shims_dir/same_tool|$shims_dir/same_tool" "$zsh_resolved" \
     "zsh keeps mise/shims ahead of language global bins on inherited PATH and reload"
+
+  # Verify active VIRTUAL_ENV/bin stays ahead of ~/.local/bin and mise/shims on initial load and reload.
+  mkdir -p "$home/.venv/bin" "$home/.local/bin"
+  for tool_dir in "$home/.venv/bin" "$home/.local/bin" "$shims_dir" "$home/.local/share/npm/bin"; do
+    printf '#!/usr/bin/env sh\nexit 0\n' > "$tool_dir/pytest"
+    chmod +x "$tool_dir/pytest"
+  done
+  local zsh_venv_resolved
+  # shellcheck disable=SC2016
+  zsh_venv_resolved="$(
+    run_isolated_env "$home" VIRTUAL_ENV="$home/.venv" \
+      PATH="$home/.venv/bin:$home/.local/bin:$shims_dir:/usr/local/bin:/bin:/usr/bin" zsh -c \
+      'p1="$(command -v pytest)"; s1="$(command -v same_tool)"; source "$DOTPATH/shell/env.sh"; p2="$(command -v pytest)"; s2="$(command -v same_tool)"; printf "%s|%s|%s|%s" "$p1" "$p2" "$s1" "$s2"'
+  )"
+  assert_eq "$home/.venv/bin/pytest|$home/.venv/bin/pytest|$shims_dir/same_tool|$shims_dir/same_tool" \
+    "$zsh_venv_resolved" \
+    "zsh keeps active VIRTUAL_ENV/bin ahead of ~/.local/bin while preserving mise/shims order"
 
   # Respect externally provided DOTPATH and XDG_RUNTIME_DIR.
   local custom_dotpath="$TEST_DIR/custom-dotpath"
@@ -533,6 +551,24 @@ test_bash_startup() {
   assert_eq "$shims_dir/same_tool|$shims_dir/same_tool" \
     "$(printf '%s\n' "$bash_resolved" | sed -n 's/^__BASH_RES__//p')" \
     "bash keeps mise/shims ahead of language global bins on inherited PATH and reload"
+
+  # Verify Bash preserves active VIRTUAL_ENV/bin ahead of ~/.local/bin and mise/shims on load and reload.
+  mkdir -p "$home/.venv/bin" "$home/.local/bin"
+  for bash_tool_dir in "$home/.venv/bin" "$home/.local/bin" "$shims_dir" "$home/.local/share/npm/bin"; do
+    printf '#!/usr/bin/env sh\nexit 0\n' > "$bash_tool_dir/pytest"
+    chmod +x "$bash_tool_dir/pytest"
+  done
+  local bash_venv_resolved
+  # shellcheck disable=SC2016
+  bash_venv_resolved="$(
+    run_isolated_env "$home" VIRTUAL_ENV="$home/.venv" \
+      PATH="$home/.venv/bin:$home/.local/bin:$shims_dir:/usr/local/bin:/bin:/usr/bin" bash -ic \
+      'p1="$(command -v pytest)"; s1="$(command -v same_tool)"; . "$DOTPATH/shell/env.sh"; p2="$(command -v pytest)"; s2="$(command -v same_tool)"; printf "__BASH_VENV__%s|%s|%s|%s\n" "$p1" "$p2" "$s1" "$s2"' \
+      2>/dev/null
+  )"
+  assert_eq "$home/.venv/bin/pytest|$home/.venv/bin/pytest|$shims_dir/same_tool|$shims_dir/same_tool" \
+    "$(printf '%s\n' "$bash_venv_resolved" | sed -n 's/^__BASH_VENV__//p')" \
+    "bash keeps active VIRTUAL_ENV/bin ahead of ~/.local/bin while preserving mise/shims order"
 
   # Minimal environment without eza/bat: ls and cat must not be broken aliases.
   local minimal_home="$TEST_DIR/bash-minimal-home"
