@@ -277,7 +277,7 @@ EOF
   local non_tty_err="$TEST_DIR/non_tty_keybinds.err"
   # shellcheck disable=SC2016
   run_isolated_env "$home" PATH="$mock_bin:$PATH" zsh -ic \
-    'source "$DOTPATH/zsh/20_keybinds.zsh"' >/dev/null 2>"$non_tty_err"
+    'source "$DOTPATH/zsh/20_keybinds.zsh"' </dev/null >/dev/null 2>"$non_tty_err"
   assert_eq "" "$(cat "$non_tty_err")" "non-TTY zsh -ic sourcing 20_keybinds.zsh emits no ZLE warnings"
 
   # Verify interactive PTY (ZLE active) loads fzf --zsh without stderr warnings.
@@ -304,7 +304,7 @@ EOF
     real_fzf_dir="$(dirname "$real_fzf")"
     # shellcheck disable=SC2016
     run_isolated_env "$home" PATH="$real_fzf_dir:$PATH" zsh -ic \
-      'source "$DOTPATH/zsh/20_keybinds.zsh"' >/dev/null 2>"$real_nontty_err"
+      'source "$DOTPATH/zsh/20_keybinds.zsh"' </dev/null >/dev/null 2>"$real_nontty_err"
     assert_eq "" "$(cat "$real_nontty_err")" "non-TTY zsh -ic with real fzf emits no stderr"
 
     # shellcheck disable=SC2016

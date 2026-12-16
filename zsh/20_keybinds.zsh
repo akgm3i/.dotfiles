@@ -2,8 +2,8 @@
 # Defines keybinds.
 #
 
-# Keybindings require an active Zsh Line Editor (interactive TTY).
-[[ -o zle ]] || return 0
+# Keybindings require an active Zsh Line Editor attached to an interactive TTY.
+[[ -o zle && -t 0 ]] || return 0
 
 # Vim-like keybind as default
 bindkey -v
