@@ -55,7 +55,7 @@ run_isolated_env() {
   shift
   env -u DOTPATH -u ZDOTDIR -u XDG_CONFIG_HOME -u XDG_CACHE_HOME \
     -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_RUNTIME_DIR -u LC_ALL -u WSL_DISTRO_NAME \
-    -u GOPATH -u CARGO_HOME -u RUSTUP_HOME -u MISE_CARGO_HOME -u MISE_RUSTUP_HOME \
+    -u GOPATH -u GOBIN -u CARGO_HOME -u RUSTUP_HOME -u MISE_CARGO_HOME -u MISE_RUSTUP_HOME \
     HOME="$home" "$@"
 }
 
@@ -91,7 +91,72 @@ test_zsh_startup() {
   assert_contains_path "$path_val" "$shims_dir" "zsh prepends mise shims to PATH"
   assert_contains_path "$path_val" "$home/.local/share/go/bin" "zsh adds GOPATH/bin to PATH"
   assert_contains_path "$path_val" "$home/.local/share/npm/bin" "zsh adds npm global bin to PATH"
-  assert_contains_path "$path_val" "$home/.local/share/cargo/bin" "zsh adds CARGO_HOME/bin to PATH"
+  assert_contains_path "$path_val" "$home/.local/share/cargo/bin" "zsh adds MISE_CARGO_HOME/bin to PATH"
+
+  # Verify CARGO_HOME/RUSTUP_HOME stay unset by default and honor external overrides.
+  local cargo_defaults cargo_ext mise_cargo_ext
+  # shellcheck disable=SC2016
+  cargo_defaults="$(
+    run_isolated_env "$home" zsh -c \
+      'printf "%s|%s|%s" "${CARGO_HOME+SET}" "${RUSTUP_HOME+SET}" "$MISE_CARGO_HOME"'
+  )"
+  assert_eq "||$home/.local/share/cargo" "$cargo_defaults" \
+    "zsh leaves CARGO_HOME and RUSTUP_HOME unset by default to preserve ~/.cargo"
+
+  # shellcheck disable=SC2016
+  cargo_ext="$(
+    run_isolated_env "$home" CARGO_HOME="/tmp/ext-cargo" zsh -c \
+      'printf "%s|%s" "$MISE_CARGO_HOME" "$PATH"'
+  )"
+  assert_eq "/tmp/ext-cargo" "${cargo_ext%%|*}" "zsh aligns MISE_CARGO_HOME with external CARGO_HOME"
+  assert_contains_path "${cargo_ext#*|}" "/tmp/ext-cargo/bin" "zsh adds external CARGO_HOME/bin to PATH"
+
+  # shellcheck disable=SC2016
+  mise_cargo_ext="$(
+    run_isolated_env "$home" MISE_CARGO_HOME="/tmp/ext-mise-cargo" zsh -c \
+      'printf "%s|%s" "${CARGO_HOME+SET}" "$PATH"'
+  )"
+  assert_eq "" "${mise_cargo_ext%%|*}" "zsh keeps CARGO_HOME unset when only MISE_CARGO_HOME is set"
+  assert_contains_path "${mise_cargo_ext#*|}" "/tmp/ext-mise-cargo/bin" "zsh adds external MISE_CARGO_HOME/bin to PATH"
+
+  # Verify multi-entry GOPATH uses first entry and GOBIN overrides GOPATH.
+  local multi_gopath_val gobin_path_val
+  # shellcheck disable=SC2016
+  multi_gopath_val="$(
+    run_isolated_env "$home" GOPATH="/tmp/go1:/tmp/go2" zsh -c 'printf "%s" "$PATH"'
+  )"
+  assert_contains_path "$multi_gopath_val" "/tmp/go1/bin" "zsh uses first GOPATH entry for bin PATH"
+  case ":$multi_gopath_val:" in
+    *":/tmp/go1:"*|*":/tmp/go2/bin:"*)
+      printf 'FAIL: multi-entry GOPATH leaked invalid entries into PATH: %s\n' "$multi_gopath_val" >&2
+      exit 1
+      ;;
+    *)
+      printf 'PASS: zsh excludes raw GOPATH entries and secondary GOPATH/bin\n'
+      ;;
+  esac
+
+  # shellcheck disable=SC2016
+  gobin_path_val="$(
+    run_isolated_env "$home" GOPATH="/tmp/go1:/tmp/go2" GOBIN="/tmp/custom-gobin" zsh -c 'printf "%s" "$PATH"'
+  )"
+  assert_contains_path "$gobin_path_val" "/tmp/custom-gobin" "zsh prioritizes GOBIN over GOPATH"
+
+  # Verify PATH precedence when mise/shims is inherited at the tail and after re-sourcing env.sh.
+  mkdir -p "$home/.local/share/cargo/bin" "$home/.local/share/npm/bin" "$home/.local/share/go/bin"
+  local tool_dir
+  for tool_dir in "$shims_dir" "$home/.local/share/cargo/bin" "$home/.local/share/npm/bin" "$home/.local/share/go/bin"; do
+    printf '#!/usr/bin/env sh\nexit 0\n' > "$tool_dir/same_tool"
+    chmod +x "$tool_dir/same_tool"
+  done
+  local zsh_resolved
+  # shellcheck disable=SC2016
+  zsh_resolved="$(
+    run_isolated_env "$home" PATH="/usr/bin:/bin:$shims_dir" zsh -c \
+      'first="$(command -v same_tool)"; source "$DOTPATH/shell/env.sh"; second="$(command -v same_tool)"; printf "%s|%s" "$first" "$second"'
+  )"
+  assert_eq "$shims_dir/same_tool|$shims_dir/same_tool" "$zsh_resolved" \
+    "zsh keeps mise/shims ahead of language global bins on inherited PATH and reload"
 
   # Respect externally provided DOTPATH and XDG_RUNTIME_DIR.
   local custom_dotpath="$TEST_DIR/custom-dotpath"
@@ -165,38 +230,97 @@ test_zsh_startup() {
   state_perm="$(zsh -c 'zmodload -F zsh/stat b:zstat && zstat -A st +mode -- "$1" && printf "%04o" "$(( st[1] & 8#7777 ))"' _ "$home/.local/state/zsh")"
   assert_eq "0700" "$state_perm" "zsh tightens existing ~/.local/state/zsh to mode 0700"
 
-  # Verify history setopts (inc_append_history enabled, share_history disabled).
+  # Verify history setopts (inc_append_history & hist_ignore_space enabled, share_history disabled).
   local hist_opts
   # shellcheck disable=SC2016
   hist_opts="$(
     run_isolated_env "$home" zsh -c \
-      'source "$DOTPATH/zsh/50_setopt.zsh"; printf "%s:%s:%s" "${options[incappendhistory]}" "${options[histreduceblanks]}" "${options[sharehistory]}"'
+      'source "$DOTPATH/zsh/50_setopt.zsh"; printf "%s:%s:%s:%s" "${options[incappendhistory]}" "${options[histreduceblanks]}" "${options[histignorespace]}" "${options[sharehistory]}"'
   )"
-  assert_eq "on:on:off" "$hist_opts" "zsh enables inc_append_history and hist_reduce_blanks without share_history"
+  assert_eq "on:on:on:off" "$hist_opts" \
+    "zsh enables inc_append_history, hist_reduce_blanks, and hist_ignore_space without share_history"
 
-  # Verify fzf --zsh integration and safe Ctrl-R fallback on cancel/select.
+  # Verify non-TTY zsh -ic sourcing 20_keybinds.zsh emits zero stderr (no 'can't change option: zle').
   local mock_bin="$TEST_DIR/zsh-mock-bin"
   mkdir -p "$mock_bin"
+  local real_fzf=""
+  if command -v mise >/dev/null 2>&1 && mise which fzf >/dev/null 2>&1; then
+    real_fzf="$(mise which fzf)"
+  else
+    real_fzf="$(command -v fzf 2>/dev/null || true)"
+  fi
+
   cat > "$mock_bin/fzf" <<'EOF'
 #!/usr/bin/env sh
 if [ "${1:-}" = "--zsh" ]; then
-  printf 'FZF_ZSH_INTEGRATION_LOADED=yes\n'
+  cat <<'ZEOF'
+if zmodload zsh/parameter 2>/dev/null && (( ${+options} )); then
+  __fzf_test_opts="options=(${(j: :)${(kv)options[@]}})"
+fi
+{
+  zle -N fzf-history-widget 2>/dev/null || true
+  bindkey -M viins '^R' fzf-history-widget
+  bindkey -M viins '^T' fzf-history-widget
+  bindkey -M viins '\ec' fzf-history-widget
+  FZF_ZSH_INTEGRATION_LOADED=yes
+} always {
+  eval "${__fzf_test_opts:-:}"
+  unset __fzf_test_opts
+}
+ZEOF
   exit 0
 fi
 exit 0
 EOF
   chmod +x "$mock_bin/fzf"
 
-  local fzf_modern_out
+  local non_tty_err="$TEST_DIR/non_tty_keybinds.err"
   # shellcheck disable=SC2016
-  fzf_modern_out="$(
-    run_isolated_env "$home" PATH="$mock_bin:$PATH" zsh -ic \
-      'source "$DOTPATH/zsh/20_keybinds.zsh"; printf "__FZF_MODERN__%s\n" "${FZF_ZSH_INTEGRATION_LOADED:-no}"' \
-      2>/dev/null
-  )"
-  assert_eq "yes" "$(printf '%s\n' "$fzf_modern_out" | sed -n 's/^__FZF_MODERN__//p')" \
-    "zsh loads fzf --zsh integration when supported"
+  run_isolated_env "$home" PATH="$mock_bin:$PATH" zsh -ic \
+    'source "$DOTPATH/zsh/20_keybinds.zsh"' >/dev/null 2>"$non_tty_err"
+  assert_eq "" "$(cat "$non_tty_err")" "non-TTY zsh -ic sourcing 20_keybinds.zsh emits no ZLE warnings"
 
+  # Verify interactive PTY (ZLE active) loads fzf --zsh without stderr warnings.
+  local pty_modern_err="$TEST_DIR/pty_modern.err"
+  local pty_modern_out="$TEST_DIR/pty_modern.out"
+  # shellcheck disable=SC2016
+  run_isolated_env "$home" PATH="$mock_bin:$PATH" PTY_ERR="$pty_modern_err" PTY_OUT="$pty_modern_out" zsh -c '
+    zmodload zsh/zpty
+    zpty p_mod "PS1= PROMPT= zsh -f -is"
+    zpty -w p_mod "source \"\$HOME/.zshenv\"; source \"\$DOTPATH/zsh/20_keybinds.zsh\" 2>\"\$PTY_ERR\"; print -r -- \"\${FZF_ZSH_INTEGRATION_LOADED:-no}|\$(bindkey -M viins \"^R\")\" >\"\$PTY_OUT\"; exit"
+    while zpty -r p_mod _line; do :; done
+    zpty -d p_mod 2>/dev/null || true
+  '
+  assert_eq "" "$(cat "$pty_modern_err")" "PTY zsh sourcing 20_keybinds.zsh with fzf --zsh emits no stderr"
+  assert_contains "$(cat "$pty_modern_out")" "yes|" "PTY zsh evaluates fzf --zsh when ZLE is active"
+  assert_contains "$(cat "$pty_modern_out")" "fzf-history-widget" "PTY zsh binds Ctrl-R to fzf-history-widget"
+
+  # If real fzf with --zsh is installed on host/CI, verify real fzf --zsh in PTY and non-TTY too.
+  if [ -n "$real_fzf" ] && "$real_fzf" --zsh >/dev/null 2>&1; then
+    local real_nontty_err="$TEST_DIR/real_fzf_nontty.err"
+    local real_pty_err="$TEST_DIR/real_fzf_pty.err"
+    local real_pty_out="$TEST_DIR/real_fzf_pty.out"
+    local real_fzf_dir
+    real_fzf_dir="$(dirname "$real_fzf")"
+    # shellcheck disable=SC2016
+    run_isolated_env "$home" PATH="$real_fzf_dir:$PATH" zsh -ic \
+      'source "$DOTPATH/zsh/20_keybinds.zsh"' >/dev/null 2>"$real_nontty_err"
+    assert_eq "" "$(cat "$real_nontty_err")" "non-TTY zsh -ic with real fzf emits no stderr"
+
+    # shellcheck disable=SC2016
+    run_isolated_env "$home" PATH="$real_fzf_dir:$PATH" PTY_ERR="$real_pty_err" PTY_OUT="$real_pty_out" zsh -c '
+      zmodload zsh/zpty
+      zpty p_real "PS1= PROMPT= zsh -f -is"
+      zpty -w p_real "source \"\$HOME/.zshenv\"; source \"\$DOTPATH/zsh/20_keybinds.zsh\" 2>\"\$PTY_ERR\"; print -r -- \"\$(bindkey -M viins \"^R\")|\$(bindkey -M viins \"^T\")|\$(bindkey \"^I\")\" >\"\$PTY_OUT\"; exit"
+      while zpty -r p_real _line; do :; done
+      zpty -d p_real 2>/dev/null || true
+    '
+    assert_eq "" "$(cat "$real_pty_err")" "PTY zsh with real fzf emits no stderr"
+    assert_contains "$(cat "$real_pty_out")" "fzf-history-widget" "PTY zsh with real fzf binds Ctrl-R"
+    assert_contains "$(cat "$real_pty_out")" "fzf-file-widget" "PTY zsh with real fzf binds Ctrl-T"
+  fi
+
+  # Verify legacy fzf (< 0.48) fallback in PTY preserves BUFFER on ESC cancel and updates on selection.
   cat > "$mock_bin/fzf" <<'EOF'
 #!/usr/bin/env sh
 if [ "${1:-}" = "--zsh" ]; then
@@ -210,23 +334,18 @@ head -n 1
 EOF
   chmod +x "$mock_bin/fzf"
 
-  local fzf_fallback_out
+  local pty_fb_err="$TEST_DIR/pty_fb.err"
+  local pty_fb_out="$TEST_DIR/pty_fb.out"
   # shellcheck disable=SC2016
-  fzf_fallback_out="$(
-    run_isolated_env "$home" PATH="$mock_bin:$PATH" zsh -ic \
-      'source "$DOTPATH/zsh/20_keybinds.zsh"
-       print -s "git status -sb"
-       BUFFER="draft command"
-       CURSOR=5
-       MOCK_FZF_MODE=cancel _fuzzy-select-history
-       cancel_buf="$BUFFER:$CURSOR"
-       MOCK_FZF_MODE=select _fuzzy-select-history
-       select_buf="$BUFFER:$CURSOR"
-       printf "__FZF_FALLBACK__%s|%s\n" "$cancel_buf" "$select_buf"' \
-      2>/dev/null
-  )"
-  assert_eq "draft command:5|git status -sb:14" \
-    "$(printf '%s\n' "$fzf_fallback_out" | sed -n 's/^__FZF_FALLBACK__//p')" \
+  run_isolated_env "$home" PATH="$mock_bin:$PATH" PTY_ERR="$pty_fb_err" PTY_OUT="$pty_fb_out" zsh -c '
+    zmodload zsh/zpty
+    zpty p_fb "PS1= PROMPT= zsh -f -is"
+    zpty -w p_fb "source \"\$HOME/.zshenv\"; source \"\$DOTPATH/zsh/20_keybinds.zsh\" 2>\"\$PTY_ERR\"; print -s \"git status -sb\"; BUFFER=\"draft command\"; CURSOR=5; MOCK_FZF_MODE=cancel _fuzzy-select-history; cbuf=\"\$BUFFER:\$CURSOR\"; MOCK_FZF_MODE=select _fuzzy-select-history; sbuf=\"\$BUFFER:\$CURSOR\"; print -r -- \"\$cbuf|\$sbuf\" >\"\$PTY_OUT\"; exit"
+    while zpty -r p_fb _line; do :; done
+    zpty -d p_fb 2>/dev/null || true
+  '
+  assert_eq "" "$(cat "$pty_fb_err")" "PTY zsh fallback Ctrl-R setup emits no stderr"
+  assert_eq "draft command:5|git status -sb:14" "$(cat "$pty_fb_out")" \
     "zsh fallback Ctrl-R preserves BUFFER on ESC cancel and updates on selection"
 
   # Verify cdrepo cancel safety and directory navigation.
@@ -256,7 +375,10 @@ EOF
   assert_eq "130|$home_real|$target_repo" "$cdrepo_out" \
     "zsh cdrepo aborts cleanly on cancel and changes directory on selection"
 
-  # Verify secret file permission checks in zsh/99_deinit.zsh.
+  # Verify secret file permission checks (0600, 0644, 0660, 0666, zmodload failure) and Sheldon exclusion.
+  assert_contains "$(cat "$REPO_ROOT/sheldon/plugins.toml")" "'!*secret*.zsh'" \
+    "sheldon/plugins.toml excludes *secret*.zsh from direct custom sourcing"
+
   local secret_home="$TEST_DIR/zsh-secret-home"
   mkdir -p "$secret_home/.config/zsh"
   ln -s "$REPO_ROOT/zsh/.zshenv" "$secret_home/.zshenv"
@@ -284,6 +406,31 @@ EOF
   assert_eq "loaded_600" "$sec_val" "zsh still sources 0644 secret file for compatibility"
   assert_contains "$(cat "$sec_err")" "insecure permissions (0644)" "zsh warns on 0644 secret file"
 
+  # Simulate zmodload failure -> must fail closed (skip even user-owned files).
+  chmod 666 "$secret_home/.config/zsh/10_secret.zsh"
+  # shellcheck disable=SC2016
+  sec_val="$(
+    run_isolated_env "$secret_home" zsh -c \
+      'zmodload() { return 1; }; source "$DOTPATH/zsh/99_deinit.zsh"; printf "%s" "${SECRET_600:-skipped}"' \
+      2>"$sec_err"
+  )"
+  assert_eq "skipped" "$sec_val" "zsh fails closed and skips secret file when zstat cannot be loaded"
+  assert_contains "$(cat "$sec_err")" "permissions could not be verified" \
+    "zsh warns when secret file permissions cannot be verified"
+  rm -f "$secret_home/.config/zsh/10_secret.zsh"
+
+  printf 'SECRET_660=loaded_660\n' > "$secret_home/.config/zsh/15_secret.zsh"
+  chmod 660 "$secret_home/.config/zsh/15_secret.zsh"
+  # shellcheck disable=SC2016
+  sec_val="$(
+    run_isolated_env "$secret_home" zsh -c \
+      'source "$DOTPATH/zsh/99_deinit.zsh"; printf "%s" "${SECRET_660:-skipped}"' \
+      2>"$sec_err"
+  )"
+  assert_eq "skipped" "$sec_val" "zsh skips group-writable 0660 secret file"
+  assert_contains "$(cat "$sec_err")" "skipping group/world-writable secret file (0660)" \
+    "zsh warns when skipping group-writable 0660 secret file"
+
   printf 'SECRET_666=loaded_666\n' > "$secret_home/.config/zsh/20_secret.zsh"
   chmod 666 "$secret_home/.config/zsh/20_secret.zsh"
   # shellcheck disable=SC2016
@@ -293,8 +440,46 @@ EOF
       2>"$sec_err"
   )"
   assert_eq "skipped" "$sec_val" "zsh skips world-writable 0666 secret file"
-  assert_contains "$(cat "$sec_err")" "skipping world-writable secret file (0666)" \
-    "zsh warns when skipping world-writable secret file"
+  assert_contains "$(cat "$sec_err")" "skipping group/world-writable secret file (0666)" \
+    "zsh warns when skipping world-writable 0666 secret file"
+
+  # If sheldon is available, verify full sheldon source execution counts on numbered secret files.
+  local real_sheldon=""
+  if command -v mise >/dev/null 2>&1 && mise which sheldon >/dev/null 2>&1; then
+    real_sheldon="$(mise which sheldon)"
+  else
+    real_sheldon="$(command -v sheldon 2>/dev/null || true)"
+  fi
+  if [ -n "$real_sheldon" ]; then
+    local sheldon_home="$TEST_DIR/sheldon-secret-home"
+    mkdir -p "$sheldon_home/.config/zsh" "$sheldon_home/.config/sheldon" "$sheldon_home/.local/share/sheldon"
+    ln -s "$REPO_ROOT/zsh/.zshenv" "$sheldon_home/.zshenv"
+    ln -s "$REPO_ROOT/zsh/00_init.zsh" "$sheldon_home/.config/zsh/00_init.zsh"
+    ln -s "$REPO_ROOT/zsh/99_deinit.zsh" "$sheldon_home/.config/zsh/99_deinit.zsh"
+    {
+      printf "shell = 'zsh'\n\n"
+      awk '/^\[plugins\.custom\]/{f=1} f && /^\[/ && !/^\[plugins\.custom\]/{exit} f{print}' "$REPO_ROOT/sheldon/plugins.toml"
+    } > "$sheldon_home/.config/sheldon/plugins.toml"
+
+    printf '(( ++COUNT_10_666 ))\n' > "$sheldon_home/.config/zsh/10_secret.zsh"
+    chmod 666 "$sheldon_home/.config/zsh/10_secret.zsh"
+    printf '(( ++COUNT_20_660 ))\n' > "$sheldon_home/.config/zsh/20_secret.zsh"
+    chmod 660 "$sheldon_home/.config/zsh/20_secret.zsh"
+    printf '(( ++COUNT_30_600 ))\n' > "$sheldon_home/.config/zsh/30_secret.zsh"
+    chmod 600 "$sheldon_home/.config/zsh/30_secret.zsh"
+
+    local sheldon_counts
+    # shellcheck disable=SC2016
+    sheldon_counts="$(
+      run_isolated_env "$sheldon_home" REAL_SHELDON="$real_sheldon" zsh -c \
+        'COUNT_10_666=0; COUNT_20_660=0; COUNT_30_600=0
+         eval "$("$REAL_SHELDON" --non-interactive --config-file "$HOME/.config/sheldon/plugins.toml" --data-dir "$HOME/.local/share/sheldon" source)"
+         printf "%d:%d:%d" "$COUNT_10_666" "$COUNT_20_660" "$COUNT_30_600"' \
+        2>/dev/null
+    )"
+    assert_eq "0:0:1" "$sheldon_counts" \
+      "sheldon source executes 0666/0660 secrets 0 times and 0600 secret exactly once"
+  fi
 }
 
 test_bash_startup() {
@@ -328,8 +513,26 @@ test_bash_startup() {
   assert_contains_path "$path_val" "$shims_dir" "bash prepends mise shims to PATH"
   assert_contains_path "$path_val" "$home/.local/share/go/bin" "bash adds GOPATH/bin to PATH"
   assert_contains_path "$path_val" "$home/.local/share/npm/bin" "bash adds npm global bin to PATH"
-  assert_contains_path "$path_val" "$home/.local/share/cargo/bin" "bash adds CARGO_HOME/bin to PATH"
+  assert_contains_path "$path_val" "$home/.local/share/cargo/bin" "bash adds MISE_CARGO_HOME/bin to PATH"
   assert_eq "yes" "$alias_ll_defined" "bash defines shared aliases when eza/bat exist"
+
+  # Verify Bash PATH precedence on inherited mise/shims tail and re-sourcing env.sh.
+  mkdir -p "$home/.local/share/cargo/bin" "$home/.local/share/npm/bin" "$home/.local/share/go/bin"
+  local bash_tool_dir
+  for bash_tool_dir in "$shims_dir" "$home/.local/share/cargo/bin" "$home/.local/share/npm/bin" "$home/.local/share/go/bin"; do
+    printf '#!/usr/bin/env sh\nexit 0\n' > "$bash_tool_dir/same_tool"
+    chmod +x "$bash_tool_dir/same_tool"
+  done
+  local bash_resolved
+  # shellcheck disable=SC2016
+  bash_resolved="$(
+    run_isolated_env "$home" PATH="/usr/bin:/bin:$shims_dir" bash -ic \
+      'first="$(command -v same_tool)"; . "$DOTPATH/shell/env.sh"; second="$(command -v same_tool)"; printf "__BASH_RES__%s|%s\n" "$first" "$second"' \
+      2>/dev/null
+  )"
+  assert_eq "$shims_dir/same_tool|$shims_dir/same_tool" \
+    "$(printf '%s\n' "$bash_resolved" | sed -n 's/^__BASH_RES__//p')" \
+    "bash keeps mise/shims ahead of language global bins on inherited PATH and reload"
 
   # Minimal environment without eza/bat: ls and cat must not be broken aliases.
   local minimal_home="$TEST_DIR/bash-minimal-home"

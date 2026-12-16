@@ -42,9 +42,10 @@ github = 'romkatv/zsh-defer'
 # local configuration
 # ----------------
 # Load local settings and widgets synchronously before deferred plugins wrap ZLE widgets.
+# Secret files (*secret*.zsh) are excluded here and loaded once after permission checks in 99_deinit.zsh.
 [plugins.custom]
 local = '~/.config/zsh'
-use = ['[0-9][0-9]_*.zsh']
+use = ['[0-9][0-9]_*.zsh', '!*secret*.zsh']
 
 
 # Deferred plugins
