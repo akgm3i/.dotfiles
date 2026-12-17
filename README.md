@@ -118,6 +118,20 @@ Bash は `sheldon` を必要としないシンプルなスタンドアロン構�
 - `bash/.bashrc` は `shell/env.sh`（共通環境変数・`PATH`）と `shell/aliases.sh`（共通エイリアス）を直接読み込み、Zsh と基本環境を共有する。
 - `mise` が存在する場合は `mise activate bash` を有効化し、`~/.bashrc.local` や `~/.bash_profile.local` が存在すれば続けて読み込む。
 
+## シェル環境・履歴・ローカル秘密設定
+
+- **言語ツール bin の `PATH` 優先順位 (`shell/env.sh`)**:
+  - 有効化済みの仮想環境（`$VIRTUAL_ENV/bin`）がある場合は先頭を維持し、以降は `DOTPATH/bin` > `~/bin` > `~/.local/bin` > `mise/shims` > `${CARGO_HOME:-$MISE_CARGO_HOME}/bin`（既存の `~/.cargo/bin` がある場合は続けて追加） > `$XDG_DATA_HOME/npm/bin` > `${GOBIN:-${GOPATH%%:*}/bin}` > Homebrew / システム `PATH` の順で解決する。
+  - `CARGO_HOME` / `RUSTUP_HOME` 自体は未設定時に上書きしないため、既存の `~/.cargo` や `~/.rustup` 環境とも共存する（外部で `CARGO_HOME` または `MISE_CARGO_HOME` を指定した場合はそのパスを優先する）。
+- **Zsh キーバインド・`fzf` 統合 (`zsh/20_keybinds.zsh`)**:
+  - ZLE 有効な対話シェルかつ `fzf` 0.48+ の環境では `fzf --zsh` により `Ctrl-R`（履歴）・`Ctrl-T`（ファイル）・`Alt-C`（ディレクトリ移動）・`**<Tab>`（`fzf-completion`）が有効になる（旧版 `fzf` 環境では安全な `Ctrl-R` フォールバックが動作する）。
+- **Zsh 履歴管理 (`zsh/.zshenv`, `zsh/50_setopt.zsh`)**:
+  - 履歴は `${XDG_STATE_HOME}/zsh/history`（ディレクトリ権限 `0700`）に `inc_append_history` で実行ごとに即時追記される（開いている別タブの `↑` 履歴には混ざらない）。
+  - 一時的なトークン指定など履歴に残したくないコマンドは、**先頭に半角スペースを入れて実行**すると `hist_ignore_space` により記録されない。
+- **ローカル秘密設定 (`sheldon/plugins.toml`, `zsh/99_deinit.zsh`)**:
+  - `$ZDOTDIR/*secret*.zsh`（`~/.config/zsh/*secret*.zsh`）は Git 管理外とし、`sheldon` の直接読込から除外した上で `99_deinit.zsh` の権限検査を経て1回だけ読み込む。
+  - `chmod 600` を推奨する。他ユーザ所有、グループ/その他ユーザ書込可能（`0660` / `0666` 等）、または権限検証不能なファイルは安全のため読込をスキップする。
+
 ## Mise設定
 
 `mise/config.toml` で以下のツールと言語ランタイムを管理する。

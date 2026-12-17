@@ -58,8 +58,8 @@ export GHQ_ROOT="${GHQ_ROOT:-$HOME/Projects}"
 export GOPATH="${GOPATH:-$XDG_DATA_HOME/go}"
 export NODE_REPL_HISTORY="$XDG_DATA_HOME/node_repl_history"
 export NPM_CONFIG_USERCONFIG="$XDG_CONFIG_HOME/npm/npmrc"
-export MISE_RUSTUP_HOME="$XDG_DATA_HOME/rustup"
-export MISE_CARGO_HOME="$XDG_DATA_HOME/cargo"
+export MISE_RUSTUP_HOME="${MISE_RUSTUP_HOME:-${RUSTUP_HOME:-$XDG_DATA_HOME/rustup}}"
+export MISE_CARGO_HOME="${MISE_CARGO_HOME:-${CARGO_HOME:-$XDG_DATA_HOME/cargo}}"
 
 # History directories can be handled per-shell, but ensure base directories exist.
 for _xdg_dir in "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"; do
@@ -79,29 +79,91 @@ if [ -z "${BROWSER:-}" ] && { [ -n "${WSL_DISTRO_NAME:-}" ] || [ -r /proc/sys/fs
   fi
 fi
 
-# Helper to prepend directories to PATH without duplicates.
+# Helper to prepend directories to PATH in deterministic precedence order.
+# Pass "always" as the second argument to include user tool directories
+# even before their first global package install creates them on disk.
 _path_prepend() {
-  case ":$PATH:" in
-    *":$1:"*) return 0 ;;
+  case "${1:-}" in
+    ""|*:*) return 0 ;;
+    /*) ;;
+    *) return 0 ;;
   esac
 
-  if [ -d "$1" ]; then
-    if [ -n "$PATH" ]; then
-      PATH="$1:$PATH"
-    else
-      PATH="$1"
-    fi
+  if [ "${2:-}" != "always" ] && [ ! -d "$1" ]; then
+    return 0
   fi
+
+  case ":$PATH:" in
+    *":$1:"*)
+      _old_path="$PATH:"
+      _new_path=""
+      while [ -n "$_old_path" ]; do
+        _seg="${_old_path%%:*}"
+        _old_path="${_old_path#*:}"
+        if [ -n "$_seg" ] && [ "$_seg" != "$1" ]; then
+          if [ -n "$_new_path" ]; then
+            _new_path="$_new_path:$_seg"
+          else
+            _new_path="$_seg"
+          fi
+        fi
+      done
+      if [ -n "$_new_path" ]; then
+        PATH="$1:$_new_path"
+      else
+        PATH="$1"
+      fi
+      unset _old_path _new_path _seg
+      ;;
+    *)
+      if [ -n "$PATH" ]; then
+        PATH="$1:$PATH"
+      else
+        PATH="$1"
+      fi
+      ;;
+  esac
 }
+
+if [ -n "${GOBIN:-}" ]; then
+  _go_bin="${GOBIN%/}"
+else
+  _first_gopath="${GOPATH%%:*}"
+  _first_gopath="${_first_gopath%/}"
+  _go_bin="$_first_gopath/bin"
+  unset _first_gopath
+fi
+
+# Preserve an already-activated Python virtual environment ahead of global tool paths.
+_active_venv_bin=""
+if [ -n "${VIRTUAL_ENV:-}" ]; then
+  _venv_candidate="${VIRTUAL_ENV%/}/bin"
+  if [ -d "$_venv_candidate" ]; then
+    case ":$PATH:" in
+      *":$_venv_candidate:"*)
+        _active_venv_bin="$_venv_candidate"
+        ;;
+    esac
+  fi
+  unset _venv_candidate
+fi
 
 _path_prepend /usr/local/sbin
 _path_prepend /usr/local/bin
 _path_prepend /opt/homebrew/sbin
 _path_prepend /opt/homebrew/bin
-_path_prepend "$XDG_DATA_HOME/mise/shims"
+_path_prepend "$_go_bin" always
+_path_prepend "$XDG_DATA_HOME/npm/bin" always
+_path_prepend "$HOME/.cargo/bin"
+_path_prepend "${CARGO_HOME:-$MISE_CARGO_HOME}/bin" always
+_path_prepend "$XDG_DATA_HOME/mise/shims" always
 _path_prepend "$HOME/.local/bin"
 _path_prepend "$HOME/bin"
 _path_prepend "$DOTPATH/bin"
+if [ -n "$_active_venv_bin" ]; then
+  _path_prepend "$_active_venv_bin"
+fi
 export PATH
 
+unset _go_bin _active_venv_bin
 unset -f _path_prepend

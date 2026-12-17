@@ -2,6 +2,9 @@
 # Defines keybinds.
 #
 
+# Keybindings require an active Zsh Line Editor attached to an interactive TTY.
+[[ -o zle && -t 0 ]] || return 0
+
 # Vim-like keybind as default
 bindkey -v
 
@@ -11,14 +14,31 @@ bindkey -M viins 'jj' vi-cmd-mode
 bindkey -M viins '^A'  beginning-of-line
 bindkey -M viins '^E'  end-of-line
 
-bindkey '^R' _fuzzy-select-history
-
-# Ctrl-R
-# fuzzy history search
+# Safe Ctrl-R fallback when fzf < 0.48 (without --zsh) or fzf is absent.
 _fuzzy-select-history() {
-    BUFFER=$(fc -l -n -r 1 | awk '!a[$0]++' | fzf --query "$LBUFFER")
+    setopt local_options no_pipefail
+    if ! (( $+commands[fzf] )); then
+        zle && zle .history-incremental-search-backward
+        return
+    fi
 
-    CURSOR=$#BUFFER
-    zle reset-prompt
+    local selected
+    if selected="$(fc -l -n -r 1 2>/dev/null | awk '!seen[$0]++' | fzf --query "$LBUFFER")"; then
+        BUFFER="$selected"
+        CURSOR=$#BUFFER
+    fi
+    zle && zle reset-prompt
 }
 zle -N _fuzzy-select-history
+
+# Enable official fzf Zsh integration (Ctrl-R, Ctrl-T, Alt-C) when supported.
+() {
+    local fzf_init
+    if (( $+commands[fzf] )) && fzf_init="$(fzf --zsh 2>/dev/null)" && [[ -n "$fzf_init" ]]; then
+        eval "$fzf_init"
+    else
+        bindkey '^R' _fuzzy-select-history
+        bindkey -M viins '^R' _fuzzy-select-history
+        bindkey -M vicmd '^R' _fuzzy-select-history
+    fi
+}
