@@ -3,6 +3,17 @@
 
 set -euo pipefail
 
+TEMP_FILES=()
+cleanup_temp_files() {
+  local f
+  for f in "${TEMP_FILES[@]+"${TEMP_FILES[@]}"}"; do
+    [ -n "$f" ] && rm -f "$f"
+  done
+}
+trap cleanup_temp_files EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 usage() {
   cat >&2 <<EOF
 Usage:
@@ -148,20 +159,83 @@ EOF
   ' "$readme_file" > "$output_file" || return 1
 }
 
+resolve_target_file() {
+  local path="$1"
+  local depth=0
+  local link_target
+  while [ -L "$path" ]; do
+    depth=$((depth + 1))
+    if [ "$depth" -gt 40 ]; then
+      echo "Error: Too many levels of symbolic links: $1" >&2
+      return 1
+    fi
+    link_target=$(readlink "$path") || return 1
+    case "$link_target" in
+      /*) path="$link_target" ;;
+      *) path="$(dirname "$path")/$link_target" ;;
+    esac
+  done
+  printf '%s\n' "$path"
+}
+
+get_file_mode() {
+  local file="$1"
+  local mode=""
+  if mode=$(stat -c '%a' "$file" 2>/dev/null) && [[ "$mode" =~ ^[0-7]{3,4}$ ]]; then
+    printf '%s\n' "$mode"
+    return 0
+  fi
+  if mode=$(stat -f '%Lp' "$file" 2>/dev/null) && [[ "$mode" =~ ^[0-7]{3,4}$ ]]; then
+    printf '%s\n' "$mode"
+    return 0
+  fi
+  echo "Error: Could not determine file permissions for: $file" >&2
+  return 1
+}
+
 update_readme() {
   local plugins_file="$1"
   local aliases_file="$2"
   local readme_file="$3"
 
-  local temp_readme
-  temp_readme=$(mktemp)
+  if [ ! -e "$readme_file" ] || [ ! -r "$readme_file" ]; then
+    echo "Error: Cannot read README file: $readme_file" >&2
+    return 1
+  fi
 
-  if ! render_readme "$plugins_file" "$aliases_file" "$readme_file" "$temp_readme"; then
+  local target_file
+  target_file=$(resolve_target_file "$readme_file") || return 1
+
+  if [ ! -f "$target_file" ] || [ ! -w "$target_file" ]; then
+    echo "Error: Target README file is not a writable regular file: $target_file" >&2
+    return 1
+  fi
+
+  local orig_mode
+  orig_mode=$(get_file_mode "$target_file") || return 1
+
+  local target_dir temp_readme
+  target_dir="$(dirname "$target_file")"
+  temp_readme=$(mktemp "$target_dir/.$(basename "$target_file").tmp.XXXXXX") || {
+    echo "Error: Cannot create temporary file in: $target_dir" >&2
+    return 1
+  }
+  TEMP_FILES+=("$temp_readme")
+
+  if ! render_readme "$plugins_file" "$aliases_file" "$target_file" "$temp_readme"; then
     rm -f "$temp_readme"
     return 1
   fi
 
-  mv "$temp_readme" "$readme_file"
+  if ! chmod "$orig_mode" "$temp_readme"; then
+    rm -f "$temp_readme"
+    return 1
+  fi
+
+  if ! mv -f "$temp_readme" "$target_file"; then
+    rm -f "$temp_readme"
+    return 1
+  fi
 }
 
 check_readme() {
@@ -171,6 +245,7 @@ check_readme() {
 
   local temp_readme
   temp_readme=$(mktemp)
+  TEMP_FILES+=("$temp_readme")
 
   if ! render_readme "$plugins_file" "$aliases_file" "$readme_file" "$temp_readme"; then
     rm -f "$temp_readme"

@@ -18,6 +18,16 @@ assert_fail() {
   exit 1
 }
 
+get_mode() {
+  local file="$1"
+  local mode=""
+  if mode=$(stat -c '%a' "$file" 2>/dev/null) && [[ "$mode" =~ ^[0-7]{3,4}$ ]]; then
+    printf '%s\n' "$mode"
+    return 0
+  fi
+  stat -f '%Lp' "$file"
+}
+
 assert_contains() {
   local file_path="$1"
   local expected_content="$2"
@@ -99,6 +109,7 @@ test_readme_update() {
   local test_name="README.md full update"
   local temp_readme="$TEST_DIR/README.md"
   cp "tests/fixtures/README.md" "$temp_readme"
+  chmod 644 "$temp_readme"
 
   local expected_section_content
   expected_section_content=$(cat <<'EOF'
@@ -143,6 +154,111 @@ EOF
   fi
   assert_contains "$temp_readme" "## Another Section" "Unaffected following section check"
   assert_contains "$temp_readme" "# My Project" "Unaffected preceding section check"
+
+  # Verify exact file permissions are preserved across multiple modes (644, 640, 600).
+  local mode actual_mode mode_readme
+  for mode in 644 640 600; do
+    mode_readme="$TEST_DIR/README.mode_${mode}.md"
+    cp "tests/fixtures/README.md" "$mode_readme"
+    chmod "$mode" "$mode_readme"
+    ./scripts/update_zsh_docs.sh "tests/fixtures/plugins.toml" "tests/fixtures/30_aliases.zsh" "$mode_readme"
+    actual_mode="$(get_mode "$mode_readme")"
+    if [ "$actual_mode" = "$mode" ]; then
+      assert_pass "README.md file permissions ($mode) preserved after update"
+    else
+      echo "Expected mode $mode, got $actual_mode"
+      assert_fail "README.md file permissions ($mode) preserved after update"
+    fi
+  done
+
+  # Verify symlinked README preserves symlink and updates target atomically with target's mode.
+  mkdir -p "$TEST_DIR/real_dir" "$TEST_DIR/link_dir"
+  cp "tests/fixtures/README.md" "$TEST_DIR/real_dir/README.md"
+  chmod 640 "$TEST_DIR/real_dir/README.md"
+  ln -s "../real_dir/README.md" "$TEST_DIR/link_dir/README.md"
+  ./scripts/update_zsh_docs.sh "tests/fixtures/plugins.toml" "tests/fixtures/30_aliases.zsh" "$TEST_DIR/link_dir/README.md"
+  if [ -L "$TEST_DIR/link_dir/README.md" ] && [ "$(get_mode "$TEST_DIR/real_dir/README.md")" = "640" ]; then
+    assert_pass "Symlinked README keeps symlink intact and preserves target mode (640)"
+  else
+    assert_fail "Symlinked README keeps symlink intact and preserves target mode (640)"
+  fi
+  assert_contains "$TEST_DIR/real_dir/README.md" "test-user/test-plugin-1" "Symlinked README target content updated"
+
+  # Verify post-render write-back failure preserves original bytes & mode and leaves no temp files.
+  local fail_dir="$TEST_DIR/fail_writeback"
+  local fake_bin="$TEST_DIR/fake_mv_bin"
+  mkdir -p "$fail_dir" "$fake_bin"
+  cp "README.md" "$fail_dir/README.md"
+  chmod 640 "$fail_dir/README.md"
+  printf '#!/usr/bin/env sh\nexit 1\n' > "$fake_bin/mv"
+  chmod +x "$fake_bin/mv"
+
+  if PATH="$fake_bin:$PATH" ./scripts/update_zsh_docs.sh "tests/fixtures/plugins.toml" "tests/fixtures/30_aliases.zsh" "$fail_dir/README.md" 2>/dev/null; then
+    assert_fail "Write-back failure returns non-zero exit status"
+  else
+    assert_pass "Write-back failure returns non-zero exit status"
+  fi
+
+  if diff -u "README.md" "$fail_dir/README.md" >/dev/null && [ "$(get_mode "$fail_dir/README.md")" = "640" ]; then
+    assert_pass "Write-back failure preserves original README bytes and mode (640)"
+  else
+    assert_fail "Write-back failure preserves original README bytes and mode (640)"
+  fi
+
+  local leftover_tmp
+  leftover_tmp="$(find "$fail_dir" -maxdepth 1 -name '.README.md.tmp.*' | wc -l | tr -d ' ')"
+  if [ "$leftover_tmp" = "0" ]; then
+    assert_pass "Write-back failure cleans up temporary files"
+  else
+    assert_fail "Write-back failure cleans up temporary files"
+  fi
+
+  # Verify SIGTERM sent to the parent update script mid-generation exits non-zero,
+  # preserves original README content and mode, and cleans up temporary files.
+  local term_dir="$TEST_DIR/term_interrupt"
+  local term_bin="$TEST_DIR/term_awk_bin"
+  local pid_file="$TEST_DIR/update_script.pid"
+  local flag_file="$TEST_DIR/term_sent.flag"
+  local real_awk
+  real_awk="$(command -v awk)"
+  mkdir -p "$term_dir" "$term_bin"
+  cp "tests/fixtures/README.md" "$term_dir/README.md"
+  chmod 640 "$term_dir/README.md"
+
+  cat > "$term_bin/awk" <<EOF
+#!/usr/bin/env sh
+if [ ! -e "$flag_file" ] && [ -r "$pid_file" ]; then
+  : > "$flag_file"
+  kill -TERM "\$(cat "$pid_file")" 2>/dev/null || true
+fi
+exec "$real_awk" "\$@"
+EOF
+  chmod +x "$term_bin/awk"
+
+  local term_rc=0
+  # shellcheck disable=SC2016
+  PATH="$term_bin:$PATH" sh -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ \
+    "$pid_file" ./scripts/update_zsh_docs.sh "tests/fixtures/plugins.toml" "tests/fixtures/30_aliases.zsh" "$term_dir/README.md" 2>/dev/null || term_rc=$?
+
+  if [ "$term_rc" -ne 0 ]; then
+    assert_pass "SIGTERM during generation exits non-zero ($term_rc)"
+  else
+    assert_fail "SIGTERM during generation exits non-zero"
+  fi
+
+  if diff -u "tests/fixtures/README.md" "$term_dir/README.md" >/dev/null && [ "$(get_mode "$term_dir/README.md")" = "640" ]; then
+    assert_pass "SIGTERM during generation preserves original README content and mode (640)"
+  else
+    assert_fail "SIGTERM during generation preserves original README content and mode (640)"
+  fi
+
+  local term_leftover_tmp
+  term_leftover_tmp="$(find "$term_dir" -maxdepth 1 -name '.README.md.tmp.*' | wc -l | tr -d ' ')"
+  if [ "$term_leftover_tmp" = "0" ]; then
+    assert_pass "SIGTERM during generation cleans up temporary files"
+  else
+    assert_fail "SIGTERM during generation cleans up temporary files"
+  fi
 }
 
 test_check_mode_fixtures() {
