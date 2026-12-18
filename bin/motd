@@ -7,49 +7,59 @@
     setopt local_options no_bg_nice
 
     # --- Definitions ---
-    local lspider_body sspider_body
-    lspider_body=$(cat << 'EOF'
-              ,     :
-            ,'      :     '.
-          ,;        :      ';,
-        ,:'         :        ':.
+    local lspider_body='              ,     :
+            ,'\''      :     '\''.
+          ,;        :      '\'';,
+        ,:'\''         :        '\'':.
         ::          :         ;:
        ,:       ,,,,,,,,,      ::
        ::     .:::::::::::.    ::
     ,  ::    :::::::::::::::   ::
-   ;   ::   :::::::▄▄▄:::::::  ':   .
+   ;   ::   :::::::▄▄▄:::::::  '\'':   .
   ;    ::   ::::::▐█:▀█::::::   :;   ;
- :'    ::   ::::::▄█▀▀█::::::   :;    ;
-::     ':.  ::::::▐█:▪▐▌:::::  ,:     ::
-';.     ';;:;::::::▀::▀:::::;,;''    .:'
- ::         ';:::::::::::::;'        ::
-  ::.         '::;:::::;::'          :;
-   ;:.   ,.,,;;';:::::::;';;,,,.    ,:'
-    ':::'''' ,,';:::::::;",, '':::::;'
-        ,,,,;' ,;:::::::;, ':,,
-     ,,;"'   .:: ':::::' ;:   ";;,,
-   .:'      .:;   ;""";  ':.     "';.
-   :;      :;:            ';,      ::
+ :'\''    ::   ::::::▄█▀▀█::::::   :;    ;
+::     '\'':.  ::::::▐█:▪▐▌:::::  ,:     ::
+'\'';.     '\'';;:;::::::▀::▀:::::;,;'\'''\''    .:'\''
+ ::         '\'';:::::::::::::;'\''        ::
+  ::.         '\''::;:::::;::'\''          :;
+   ;:.   ,.,,;;'\'';:::::::;'\'';;,,,.    ,:'\''
+    '\'':::'\'''\'''\'''\'' ,,'\'';:::::::;",, '\'''\'':::::;'\''
+        ,,,,;'\'' ,;:::::::;, '\'':,,
+     ,,;"'\''   .:: '\'':::::'\'' ;:   ";;,,
+   .:'\''      .:;   ;""";  '\'':.     "'\'';.
+   :;      :;:            '\'';,      ::
    ;      :;.               ;:     ::
    ::    :;                  ;:    ::
-    '.  ,;                    ;:  .'
-     '  ::                    ::  '
+    '\''.  ,;                    ;:  .'\''
+     '\''  ::                    ::  '\''
        ,:;                    ::.
-       ::'                     :;
+       ::'\''                     :;
        ::                      ::
        ::                      ::
         ;:                    :;
-         ';                  ;'
-           ;                ;
-EOF
-)
-    sspider_body=$(cat << 'EOF'
-  / _ \
+         '\'';                  ;'\''
+           ;                ;'
+    local sspider_body='  / _ \
 \_\(A)/_/
  _//o\\_
-  /   \
-EOF
-)
+  /   \'
+
+    # Select the appropriate spider upfront so small terminals return before spawning commands.
+    local spider_art spider_thread_art
+    local lspider_height=${#${(f)lspider_body}}
+    local sspider_height=${#${(f)sspider_body}}
+    local prompt_margin=3
+
+    if (( LINES > lspider_height + prompt_margin )); then
+        spider_art=$lspider_body
+        spider_thread_art='                    :'
+    elif (( LINES > sspider_height + prompt_margin )); then
+        spider_art=$sspider_body
+        spider_thread_art='    |'
+    else
+        # Not enough space for any art.
+        return 0
+    fi
 
     # Load zsh colors and fast builtin modules
     autoload -Uz colors && colors
@@ -96,9 +106,12 @@ EOF
     }
 
     _refresh_apt_cache() {
-        local cache_file="$1" updates num_u="" num_s=""
+        local cache_file="$1" updates first_line num_u="" num_s=""
         updates=$(/usr/lib/update-notifier/apt-check 2>&1) || return 1
-        IFS=';' read -r num_u num_s <<< "$updates"
+        first_line="${${(@f)updates}[1]:-}"
+        [[ "$first_line" == *";"* ]] || return 1
+        num_u="${first_line%%;*}"
+        num_s="${${first_line#*;}%%;*}"
         if [[ "$num_u" == <-> && "$num_s" == <-> ]]; then
             _write_cache "$cache_file" "$num_u" "$num_s"
         fi
@@ -137,31 +150,66 @@ EOF
 
     _get_mem_info() {
         if [[ "$OSTYPE" == linux* ]] && (( $+commands[free] )); then
-            free -h | awk 'NR==2{printf "%s/%s", $3, $2}'
+            local free_out
+            free_out=$(free -h 2>/dev/null) || return
+            local -a free_lines=("${(@f)free_out}")
+            (( ${#free_lines} >= 2 )) || return
+            local -a cols=(${=free_lines[2]})
+            (( ${#cols} >= 3 )) && print -r -- "${cols[3]}/${cols[2]}"
         elif [[ "$OSTYPE" == darwin* ]] && (( $+commands[vm_stat] && $+commands[sysctl] )); then
-            local total_bytes
+            local total_bytes vm_out line val
             total_bytes=$(sysctl -n hw.memsize 2>/dev/null) || return
-            vm_stat 2>/dev/null | awk -v total="$total_bytes" '
-                NR==1 && match($0, /[0-9]+/) { page_size = substr($0, RSTART, RLENGTH) + 0 }
-                /^Anonymous pages:/              { gsub(/\./, "", $3); anon = $3 + 0 }
-                /^Pages purgeable:/              { gsub(/\./, "", $3); purge = $3 + 0 }
-                /^Pages wired down:/             { gsub(/\./, "", $4); wired = $4 + 0 }
-                /^Pages occupied by compressor:/ { gsub(/\./, "", $5); comp = $5 + 0 }
-                END {
-                    if (page_size > 0 && total > 0) {
-                        used = (anon - purge + wired + comp) * page_size
-                        if (used < 0) used = 0
-                        printf "%.1fGi/%.1fGi", used / 1073741824, total / 1073741824
-                    }
-                }
-            '
+            [[ "$total_bytes" == <-> ]] && (( total_bytes > 0 )) || return
+            vm_out=$(vm_stat 2>/dev/null) || return
+
+            local -i page_size=0 anon=0 purge=0 wired=0 comp=0
+            for line in "${(@f)vm_out}"; do
+                case "$line" in
+                    *"page size of "<->*)
+                        val="${line#*page size of }"
+                        page_size="${val%%[^0-9]*}"
+                        ;;
+                    "Anonymous pages:"*)
+                        val="${line##*:}"
+                        val="${val//[[:space:].]/}"
+                        [[ "$val" == <-> ]] && anon=$val
+                        ;;
+                    "Pages purgeable:"*)
+                        val="${line##*:}"
+                        val="${val//[[:space:].]/}"
+                        [[ "$val" == <-> ]] && purge=$val
+                        ;;
+                    "Pages wired down:"*)
+                        val="${line##*:}"
+                        val="${val//[[:space:].]/}"
+                        [[ "$val" == <-> ]] && wired=$val
+                        ;;
+                    "Pages occupied by compressor:"*)
+                        val="${line##*:}"
+                        val="${val//[[:space:].]/}"
+                        [[ "$val" == <-> ]] && comp=$val
+                        ;;
+                esac
+            done
+
+            if (( page_size > 0 )); then
+                local -i used_bytes=$(( (anon - purge + wired + comp) * page_size ))
+                (( used_bytes < 0 )) && used_bytes=0
+                LC_NUMERIC=C builtin printf '%.1fGi/%.1fGi' \
+                    "$(( used_bytes / 1073741824.0 ))" \
+                    "$(( total_bytes / 1073741824.0 ))"
+            fi
         fi
     }
 
     _get_disk_info() {
-        if (( $+commands[df] )); then
-            df -Ph / | awk 'NR==2{printf "%s/%s (%s)", $3, $2, $5}'
-        fi
+        (( $+commands[df] )) || return
+        local df_out
+        df_out=$(df -Ph / 2>/dev/null) || return
+        local -a df_lines=("${(@f)df_out}")
+        (( ${#df_lines} >= 2 )) || return
+        local -a cols=(${=df_lines[2]})
+        (( ${#cols} >= 5 )) && print -r -- "${cols[3]}/${cols[2]} (${cols[5]})"
     }
 
     _get_pkg_info() {
@@ -254,15 +302,18 @@ EOF
         local local_changes
         local_changes=$(git -C "$repo_path" status --porcelain 2>/dev/null)
 
-        local ahead=0 behind=0 counts
+        local -i ahead=0 behind=0
+        local counts
         if [[ -n "$remote_ref" && -n "$local_branch" ]] \
             && git -C "$repo_path" rev-parse --verify --quiet "$local_branch" >/dev/null 2>&1 \
             && git -C "$repo_path" rev-parse --verify --quiet "$remote_ref" >/dev/null 2>&1 \
             && counts=$(git -C "$repo_path" rev-list --left-right --count "${remote_ref}...${local_branch}" 2>/dev/null); then
-            read -r behind ahead <<< "$counts"
+            local -a count_parts=(${=counts})
+            [[ "${count_parts[1]:-}" == <-> ]] && behind=${count_parts[1]}
+            [[ "${count_parts[2]:-}" == <-> ]] && ahead=${count_parts[2]}
         fi
 
-        if [[ -z "$local_changes" && "$ahead" -eq 0 && "$behind" -eq 0 ]]; then
+        if [[ -z "$local_changes" ]] && (( ahead == 0 && behind == 0 )); then
             return
         fi
 
@@ -288,22 +339,58 @@ EOF
     mise_info=$(_get_mise_info)
     git_status=$(_get_git_info)
 
-    local os_info="" system_info uptime_info display_value
-    if (( $+commands[lsb_release] )); then
-        os_info=$(lsb_release -d 2>/dev/null | awk -F'\t' '{print $2}')
+    local os_info="" system_info uptime_info="" display_value
+    system_info=$(uname -srm 2>/dev/null || uname -s)
+
+    if [[ "$OSTYPE" == linux* ]]; then
+        local os_release_file=""
+        if [[ -r /etc/os-release ]]; then
+            os_release_file=/etc/os-release
+        elif [[ -r /usr/lib/os-release ]]; then
+            os_release_file=/usr/lib/os-release
+        fi
+        if [[ -n "$os_release_file" ]]; then
+            local os_line
+            while IFS= read -r os_line; do
+                if [[ "$os_line" == PRETTY_NAME=* ]]; then
+                    os_info="${os_line#PRETTY_NAME=}"
+                    os_info="${os_info#\"}"
+                    os_info="${os_info%\"}"
+                    os_info="${os_info#\'}"
+                    os_info="${os_info%\'}"
+                    break
+                fi
+            done < "$os_release_file"
+        elif (( $+commands[lsb_release] )); then
+            local lsb_out lsb_val
+            lsb_out=$(lsb_release -d 2>/dev/null)
+            lsb_val="${lsb_out#*:}"
+            os_info="${lsb_val#"${lsb_val%%[![:space:]]*}"}"
+        fi
+    elif [[ "$OSTYPE" == darwin* ]] && (( $+commands[sw_vers] )); then
+        local sw_out sw_line sw_val prod_name="" prod_ver=""
+        sw_out=$(sw_vers 2>/dev/null)
+        for sw_line in "${(@f)sw_out}"; do
+            sw_val="${sw_line#*:}"
+            sw_val="${sw_val#"${sw_val%%[![:space:]]*}"}"
+            case "$sw_line" in
+                ProductName:*)    prod_name="$sw_val" ;;
+                ProductVersion:*) prod_ver="$sw_val" ;;
+            esac
+        done
+        if [[ -n "$prod_name" ]]; then
+            os_info="${prod_name}${prod_ver:+ $prod_ver}"
+        fi
     fi
-    if [[ -z "$os_info" ]] && (( $+commands[sw_vers] )); then
-        os_info="$(sw_vers -productName) $(sw_vers -productVersion)"
-    fi
-    os_info=${os_info:-$(uname -s)}
+    os_info=${os_info:-${system_info%% *}}
     if [[ -n "${WSL_DISTRO_NAME:-}" || -r /proc/sys/fs/binfmt_misc/WSLInterop ]]; then
         [[ "$os_info" == *WSL* ]] || os_info+=" (WSL)"
     fi
 
-    system_info=$(uname -srm 2>/dev/null || uname -s)
-
-    uptime_info=$(uptime -p 2>/dev/null)
-    if [[ -z "$uptime_info" ]]; then
+    if [[ "$OSTYPE" == linux* ]]; then
+        uptime_info=$(uptime -p 2>/dev/null)
+    fi
+    if [[ -z "$uptime_info" ]] && (( $+commands[uptime] )); then
         uptime_info=$(uptime 2>/dev/null)
     fi
     uptime_info=${uptime_info:-unknown}
@@ -322,8 +409,8 @@ EOF
         "Uptime"
     )
     values=(
-        "${USER:-$(whoami)}"
-        "${HOST:-$(hostname)}"
+        "${USER:-${USERNAME:-unknown}}"
+        "${HOST:-unknown}"
         "$ZSH_VERSION"
         "$display_value"
         "$os_info"
@@ -374,24 +461,6 @@ EOF
     done
     normal_colors+="${reset_color}"
     bright_colors+="${reset_color}"
-
-    # --- Main Logic ---
-    # Select the appropriate spider based on terminal height.
-    local spider_art spider_thread_art
-    local lspider_height=${#${(f)lspider_body}}
-    local sspider_height=${#${(f)sspider_body}}
-    local prompt_margin=3
-
-    if (( LINES > lspider_height + prompt_margin )); then
-        spider_art=$lspider_body
-        spider_thread_art='                    :'
-    elif (( LINES > sspider_height + prompt_margin )); then
-        spider_art=$sspider_body
-        spider_thread_art='    |'
-    else
-        # Not enough space for any art.
-        return
-    fi
 
     # --- Calculate Dimensions ---
     local display_height=$((LINES - prompt_margin))
