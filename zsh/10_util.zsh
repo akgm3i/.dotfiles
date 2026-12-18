@@ -4,7 +4,7 @@
 
 
 has() {
-    type "${1:?too few arguments}" &>/dev/null
+    whence -- "${1:?too few arguments}" >/dev/null 2>&1
 }
 
 # reload resets Completion function
@@ -31,48 +31,40 @@ is_git_repo() {
 # shell_has_started_interactively returns true if the current shell is
 # running from command line
 shell_has_started_interactively() {
-    [[ -n $PS1 ]]
+    [[ -n ${PS1:-} ]]
 }
 
-# is_ssh_running returns true if the ssh deamon is available
+# is_ssh_running returns true if running inside an SSH session
 is_ssh_running() {
-    [[ -n $SSH_CLIENT ]]
+    [[ -n "${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}" ]]
 }
 
-# ostype returns the lowercase OS name
+# ostype returns the lowercase OS name using Zsh builtin OSTYPE
 ostype() {
-    echo ${(L):-$(uname)}
+    print -r -- "${OSTYPE:l}"
 }
 
-# os_detect export the PLATFORM variable as you see fit
+# os_detect exports PLATFORM using Zsh builtin OSTYPE without spawning uname
 os_detect() {
     export PLATFORM
-    case "$(ostype)" in
-        *'linux'*)  PLATFORM='linux'   ;;
-        *'darwin'*) PLATFORM='osx'     ;;
-        *)          PLATFORM='unknown' ;;
+    case "${OSTYPE:l}" in
+        *linux*)  PLATFORM='linux'   ;;
+        *darwin*) PLATFORM='osx'     ;;
+        *)        PLATFORM='unknown' ;;
     esac
 }
 
-# is_osx returns true if running OS is Macintosh
+# is_osx returns true if running OS is macOS
 is_osx() {
     os_detect
-    if [[ $PLATFORM == "osx" ]]; then
-        return 0
-    else
-        return 1
-    fi
+    [[ "$PLATFORM" == "osx" ]]
 }
 alias is_mac=is_osx
 
 # is_linux returns true if running OS is GNU/Linux
 is_linux() {
     os_detect
-    if [[ $PLATFORM == "linux" ]]; then
-        return 0
-    else
-        return 1
-    fi
+    [[ "$PLATFORM" == "linux" ]]
 }
 
 # is_wsl returns true if running inside Windows Subsystem for Linux
@@ -84,8 +76,8 @@ is_wsl() {
 get_os() {
     local os
     for os in osx linux; do
-        if is_$os; then
-            echo $os
+        if "is_${os}"; then
+            print -r -- "$os"
         fi
     done
 }
