@@ -16,25 +16,43 @@ log_error() {
 DOTFILES_REPO=${DOTFILES_REPO:-"https://github.com/akgm3i/.dotfiles.git"}
 
 # Determine script directory if DOTPATH is not set
+SCRIPT_ORIGIN_DIR=""
+if [ -f "$0" ]; then
+    SCRIPT_ORIGIN_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+fi
+
 setup_dotpath() {
     if [ -n "${DOTPATH:-}" ]; then
         return
     fi
 
-    if [ -f "$0" ]; then
-        local script_dir
-        script_dir="$(cd "$(dirname "$0")" && pwd -P)"
-        if [ -d "$script_dir/.git" ] && [ -f "$script_dir/shell/env.sh" ]; then
-            DOTPATH="$script_dir"
-        else
-            DOTPATH="$HOME/.dotfiles"
-        fi
+    if [ -n "$SCRIPT_ORIGIN_DIR" ] && [ -d "$SCRIPT_ORIGIN_DIR/.git" ] && [ -f "$SCRIPT_ORIGIN_DIR/shell/env.sh" ]; then
+        DOTPATH="$SCRIPT_ORIGIN_DIR"
     else
         DOTPATH="$HOME/.dotfiles"
     fi
 }
 setup_dotpath
 unset -f setup_dotpath
+
+load_links_lib() {
+    if declare -F collect_managed_links >/dev/null 2>&1; then
+        return 0
+    fi
+
+    local lib_path=""
+    if [ -r "$DOTPATH/scripts/lib/links.sh" ]; then
+        lib_path="$DOTPATH/scripts/lib/links.sh"
+    elif [ -n "$SCRIPT_ORIGIN_DIR" ] && [ -r "$SCRIPT_ORIGIN_DIR/scripts/lib/links.sh" ]; then
+        lib_path="$SCRIPT_ORIGIN_DIR/scripts/lib/links.sh"
+    else
+        log_error "Shared link library not found: $DOTPATH/scripts/lib/links.sh"
+        exit 1
+    fi
+
+    # shellcheck source=/dev/null
+    . "$lib_path"
+}
 
 XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-"$HOME/.config"}
 XDG_CACHE_HOME=${XDG_CACHE_HOME:-"$HOME/.cache"}
@@ -215,98 +233,11 @@ backup_path_item() {
     fi
 }
 
-is_managed_repo_entry() {
-    local dir_name="$1"
-    local base_name="$2"
-
-    if [ "$base_name" = ".gitignore" ]; then
-        return 0
-    fi
-
-    case "$dir_name/$base_name" in
-        git/config|git/ignore|gh/config.yml|mise/config.toml|npm/npmrc|sheldon/plugins.toml|zsh/.zshenv|zsh/.zshrc|iterm2/com.googlecode.iterm2.plist)
-            return 0
-            ;;
-    esac
-
-    if [ "$dir_name" = "zsh" ]; then
-        case "$base_name" in
-            *secret*.zsh)
-                return 1
-                ;;
-            [0-9][0-9]_*.zsh)
-                return 0
-                ;;
-        esac
-    fi
-
-    if has git && git -C "$DOTPATH" ls-files --error-unmatch "$dir_name/$base_name" >/dev/null 2>&1; then
-        return 0
-    fi
-
-    return 1
-}
-
-canonicalize_path() {
-    local p="$1"
-    local dir base resolved_dir
-    dir="$(dirname "$p")"
-    base="$(basename "$p")"
-    if [ -d "$dir" ]; then
-        resolved_dir="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
-        printf '%s/%s\n' "$resolved_dir" "$base"
-        return 0
-    fi
-    return 1
-}
-
-is_symlink_to_source() {
-    local link_path="$1"
-    local expected_src="$2"
-    [ -L "$link_path" ] || return 1
-
-    local actual_target
-    actual_target="$(readlink "$link_path")"
-    if [ "$actual_target" = "$expected_src" ]; then
-        return 0
-    fi
-
-    local target_full="$actual_target"
-    case "$actual_target" in
-        /*) ;;
-        *) target_full="$(dirname "$link_path")/$actual_target" ;;
-    esac
-
-    local canon_actual canon_expected
-    canon_actual="$(canonicalize_path "$target_full")" || return 1
-    canon_expected="$(canonicalize_path "$expected_src")" || return 1
-    [ "$canon_actual" = "$canon_expected" ]
-}
-
-is_symlink_to_dir() {
-    local dest_dir="$1"
-    local src_dir="$2"
-    local raw_target resolved_dest resolved_src
-
-    raw_target="$(readlink "$dest_dir")"
-    if [ "$raw_target" = "$src_dir" ]; then
-        return 0
-    fi
-
-    if [ -d "$dest_dir" ] && [ -d "$src_dir" ]; then
-        resolved_dest="$(cd "$dest_dir" 2>/dev/null && pwd -P)" || return 1
-        resolved_src="$(cd "$src_dir" 2>/dev/null && pwd -P)" || return 1
-        if [ "$resolved_dest" = "$resolved_src" ]; then
-            return 0
-        fi
-    fi
-
-    return 1
-}
-
 migrate_legacy_dir_symlinks() {
+    load_links_lib
+
     local legacy_name legacy_dest
-    for legacy_name in tmux bash; do
+    for legacy_name in "${DOTFILES_LEGACY_CONFIG_DIRS[@]}"; do
         legacy_dest="$XDG_CONFIG_HOME/$legacy_name"
         if is_symlink_to_source "$legacy_dest" "$DOTPATH/$legacy_name"; then
             rm "$legacy_dest"
@@ -314,13 +245,10 @@ migrate_legacy_dir_symlinks() {
         fi
     done
 
-    local active_dirs=(git gh zsh sheldon mise npm)
-    if [ "$(uname)" = "Darwin" ]; then
-        active_dirs+=(iterm2)
-    fi
+    collect_active_config_dirs "current"
 
     local dir_name dest_dir src_dir
-    for dir_name in "${active_dirs[@]}"; do
+    for dir_name in "${DOTFILES_ACTIVE_CONFIG_DIRS[@]}"; do
         dest_dir="$XDG_CONFIG_HOME/$dir_name"
         src_dir="$DOTPATH/$dir_name"
         if [ ! -L "$dest_dir" ]; then
@@ -361,6 +289,7 @@ migrate_legacy_dir_symlinks() {
 }
 
 create_symlinks() {
+    load_links_lib
     log_info "Creating symbolic links..."
 
     # Ensure target directories exist
@@ -369,11 +298,11 @@ create_symlinks() {
 
     migrate_legacy_dir_symlinks
 
-    mkdir -p "$XDG_CONFIG_HOME/git" "$XDG_CONFIG_HOME/gh" "$XDG_CONFIG_HOME/zsh" \
-        "$XDG_CONFIG_HOME/sheldon" "$XDG_CONFIG_HOME/mise" "$XDG_CONFIG_HOME/npm"
-    if [ "$(uname)" = "Darwin" ]; then
-        mkdir -p "$XDG_CONFIG_HOME/iterm2"
-    fi
+    collect_active_config_dirs "current"
+    local dir_name
+    for dir_name in "${DOTFILES_ACTIVE_CONFIG_DIRS[@]}"; do
+        mkdir -p "$XDG_CONFIG_HOME/$dir_name"
+    done
 
     local old_nullglob
     old_nullglob="$(shopt -p nullglob || true)"
@@ -390,38 +319,14 @@ create_symlinks() {
         fi
     done
 
-    local symlinks=(
-        "$DOTPATH/git/config:$XDG_CONFIG_HOME/git/config"
-        "$DOTPATH/git/ignore:$XDG_CONFIG_HOME/git/ignore"
-        "$DOTPATH/gh/config.yml:$XDG_CONFIG_HOME/gh/config.yml"
-        "$DOTPATH/mise/config.toml:$XDG_CONFIG_HOME/mise/config.toml"
-        "$DOTPATH/npm/npmrc:$XDG_CONFIG_HOME/npm/npmrc"
-        "$DOTPATH/sheldon/plugins.toml:$XDG_CONFIG_HOME/sheldon/plugins.toml"
-        "$DOTPATH/zsh/.zshenv:$HOME/.zshenv"
-        "$DOTPATH/zsh/.zshenv:$XDG_CONFIG_HOME/zsh/.zshenv"
-        "$DOTPATH/zsh/.zshrc:$XDG_CONFIG_HOME/zsh/.zshrc"
-        "$DOTPATH/bash/.bashrc:$HOME/.bashrc"
-        "$DOTPATH/bash/.bash_profile:$HOME/.bash_profile"
-    )
-
-    local zfile
-    for zfile in "$DOTPATH/zsh"/[0-9][0-9]_*.zsh; do
-        case "$(basename "$zfile")" in
-            *secret*.zsh) continue ;;
-        esac
-        symlinks+=("$zfile:$XDG_CONFIG_HOME/zsh/$(basename "$zfile")")
-    done
-
     eval "$old_nullglob"
 
-    if [ "$(uname)" = "Darwin" ]; then
-        symlinks+=("$DOTPATH/iterm2/com.googlecode.iterm2.plist:$XDG_CONFIG_HOME/iterm2/com.googlecode.iterm2.plist")
-    fi
+    collect_managed_links "current"
 
-    local link src dest
-    for link in "${symlinks[@]}"; do
-        src="${link%%:*}"
-        dest="${link#*:}"
+    local idx src dest
+    for ((idx = 0; idx < ${#DOTFILES_LINK_SOURCES[@]}; idx++)); do
+        src="${DOTFILES_LINK_SOURCES[$idx]}"
+        dest="${DOTFILES_LINK_TARGETS[$idx]}"
 
         if [ ! -e "$src" ]; then
             log_error "Source file not found: $src"
