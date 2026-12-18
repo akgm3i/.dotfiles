@@ -33,31 +33,6 @@ jobs:
             HOMEBREW_NO_AUTO_UPDATE=1 brew install shellcheck
           fi
 
-      - name: Run ShellCheck
+      - name: Run lint, syntax checks, and test suites
         shell: bash
-        run: |
-          shellcheck \
-            install.sh \
-            uninstall.sh \
-            shell/env.sh \
-            shell/aliases.sh \
-            bash/.bashrc \
-            bash/.bash_profile \
-            scripts/update_zsh_docs.sh \
-            tests/test_shell_startup.sh \
-            tests/test_install_symlinks.sh \
-            tests/test_update_script.sh
-
-      - name: Run Zsh syntax checks
-        shell: bash
-        run: |
-          for file in zsh/.zshenv zsh/.zshrc zsh/*.zsh bin/motd; do
-            zsh -n "$file" || exit 1
-          done
-
-      - name: Run test suites
-        shell: bash
-        run: |
-          ./tests/test_shell_startup.sh
-          ./tests/test_install_symlinks.sh
-          ./tests/test_update_script.sh
+        run: ./tests/run.sh --require-shellcheck

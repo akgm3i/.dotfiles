@@ -168,9 +168,10 @@ Bash は `sheldon` を必要としないシンプルなスタンドアロン構�
 
 ## テスト
 
-以下のスクリプトでシェル起動・シンボリックリンク管理・ドキュメント同期を検証できる。
+`./tests/run.sh` で構文検証・ShellCheck（導入済み環境または `--require-shellcheck` 指定時）・全テストスイートを一括実行できる。個別のテストやドキュメント同期検証も単体実行可能。
 
 ```bash
+./tests/run.sh
 ./tests/test_shell_startup.sh
 ./tests/test_install_symlinks.sh
 ./tests/test_update_script.sh
