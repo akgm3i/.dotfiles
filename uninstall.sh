@@ -4,19 +4,18 @@
 set -euo pipefail
 
 # --- Configuration ---
+SCRIPT_ORIGIN_DIR=""
+if [ -f "$0" ]; then
+    SCRIPT_ORIGIN_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+fi
+
 setup_dotpath() {
     if [ -n "${DOTPATH:-}" ]; then
         return
     fi
 
-    if [ -f "$0" ]; then
-        local script_dir
-        script_dir="$(cd "$(dirname "$0")" && pwd -P)"
-        if [ -f "$script_dir/shell/env.sh" ]; then
-            DOTPATH="$script_dir"
-        else
-            DOTPATH="$HOME/.dotfiles"
-        fi
+    if [ -n "$SCRIPT_ORIGIN_DIR" ] && [ -f "$SCRIPT_ORIGIN_DIR/shell/env.sh" ]; then
+        DOTPATH="$SCRIPT_ORIGIN_DIR"
     else
         DOTPATH="$HOME/.dotfiles"
     fi
@@ -38,58 +37,21 @@ log_error() {
     printf "\e[31m[ERROR]\e[m %s\n" "$1" >&2
 }
 
-is_dir_empty() {
-    local dir="$1"
-    [ -d "$dir" ] || return 1
-
-    local old_dotglob old_nullglob
-    old_dotglob="$(shopt -p dotglob || true)"
-    old_nullglob="$(shopt -p nullglob || true)"
-    shopt -s dotglob nullglob
-
-    local entries=("$dir"/*)
-
-    eval "$old_dotglob"
-    eval "$old_nullglob"
-
-    [ ${#entries[@]} -eq 0 ]
-}
-
-canonicalize_path() {
-    local p="$1"
-    local dir base resolved_dir
-    dir="$(dirname "$p")"
-    base="$(basename "$p")"
-    if [ -d "$dir" ]; then
-        resolved_dir="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
-        printf '%s/%s\n' "$resolved_dir" "$base"
-        return 0
-    fi
-    return 1
-}
-
-is_symlink_to_source() {
-    local link_path="$1"
-    local expected_src="$2"
-    [ -L "$link_path" ] || return 1
-
-    local actual_target
-    actual_target="$(readlink "$link_path")"
-    if [ "$actual_target" = "$expected_src" ]; then
-        return 0
+load_links_lib() {
+    local lib_path=""
+    if [ -r "$DOTPATH/scripts/lib/links.sh" ]; then
+        lib_path="$DOTPATH/scripts/lib/links.sh"
+    elif [ -n "$SCRIPT_ORIGIN_DIR" ] && [ -r "$SCRIPT_ORIGIN_DIR/scripts/lib/links.sh" ]; then
+        lib_path="$SCRIPT_ORIGIN_DIR/scripts/lib/links.sh"
+    else
+        log_error "Shared link library not found: $DOTPATH/scripts/lib/links.sh"
+        exit 1
     fi
 
-    local target_full="$actual_target"
-    case "$actual_target" in
-        /*) ;;
-        *) target_full="$(dirname "$link_path")/$actual_target" ;;
-    esac
-
-    local canon_actual canon_expected
-    canon_actual="$(canonicalize_path "$target_full")" || return 1
-    canon_expected="$(canonicalize_path "$expected_src")" || return 1
-    [ "$canon_actual" = "$canon_expected" ]
+    # shellcheck source=/dev/null
+    . "$lib_path"
 }
+load_links_lib
 
 remove_managed_symlink() {
     local link_path="$1"
@@ -111,45 +73,35 @@ remove_managed_symlink() {
 remove_symlinks() {
     log_info "Removing symbolic links..."
 
-    local pairs=(
-        "$XDG_CONFIG_HOME/git/config:$DOTPATH/git/config"
-        "$XDG_CONFIG_HOME/git/ignore:$DOTPATH/git/ignore"
-        "$XDG_CONFIG_HOME/gh/config.yml:$DOTPATH/gh/config.yml"
-        "$XDG_CONFIG_HOME/mise/config.toml:$DOTPATH/mise/config.toml"
-        "$XDG_CONFIG_HOME/npm/npmrc:$DOTPATH/npm/npmrc"
-        "$XDG_CONFIG_HOME/sheldon/plugins.toml:$DOTPATH/sheldon/plugins.toml"
-        "$XDG_CONFIG_HOME/iterm2/com.googlecode.iterm2.plist:$DOTPATH/iterm2/com.googlecode.iterm2.plist"
-        "$XDG_CONFIG_HOME/zsh/.zshenv:$DOTPATH/zsh/.zshenv"
-        "$XDG_CONFIG_HOME/zsh/.zshrc:$DOTPATH/zsh/.zshrc"
-        "$HOME/.zshenv:$DOTPATH/zsh/.zshenv"
-        "$HOME/.bashrc:$DOTPATH/bash/.bashrc"
-        "$HOME/.bash_profile:$DOTPATH/bash/.bash_profile"
-    )
+    collect_managed_links "all"
 
-    local pair link_path expected_src
-    for pair in "${pairs[@]}"; do
-        link_path="${pair%%:*}"
-        expected_src="${pair#*:}"
-        remove_managed_symlink "$link_path" "$expected_src"
+    local idx
+    for ((idx = 0; idx < ${#DOTFILES_LINK_SOURCES[@]}; idx++)); do
+        remove_managed_symlink "${DOTFILES_LINK_TARGETS[$idx]}" "${DOTFILES_LINK_SOURCES[$idx]}"
     done
 
+    # Also clean up any numbered zsh symlink pointing into $DOTPATH/zsh even if its source was removed.
     local old_nullglob
     old_nullglob="$(shopt -p nullglob || true)"
     shopt -s nullglob
 
-    local zlink
+    local zlink zbase
     for zlink in "$XDG_CONFIG_HOME/zsh"/[0-9][0-9]_*.zsh; do
-        case "$(basename "$zlink")" in
+        zbase="$(basename "$zlink")"
+        case "$zbase" in
             *secret*.zsh) continue ;;
         esac
-        remove_managed_symlink "$zlink" "$DOTPATH/zsh/$(basename "$zlink")"
+        if [ -L "$zlink" ]; then
+            remove_managed_symlink "$zlink" "$DOTPATH/zsh/$zbase"
+        fi
     done
 
     eval "$old_nullglob"
 
     # Legacy directory symlinks (only removed if they actually point to $DOTPATH)
+    collect_active_config_dirs "all"
     local dir_name
-    for dir_name in git gh zsh sheldon mise npm iterm2 tmux bash; do
+    for dir_name in "${DOTFILES_ACTIVE_CONFIG_DIRS[@]}" "${DOTFILES_LEGACY_CONFIG_DIRS[@]}"; do
         remove_managed_symlink "$XDG_CONFIG_HOME/$dir_name" "$DOTPATH/$dir_name"
     done
 }

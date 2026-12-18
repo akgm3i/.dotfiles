@@ -83,7 +83,7 @@ run_isolated() {
 copy_repo_configs() {
   local dest="$1"
   mkdir -p "$dest/git" "$dest/gh" "$dest/mise" "$dest/npm" "$dest/sheldon" \
-    "$dest/zsh" "$dest/bash" "$dest/iterm2" "$dest/shell"
+    "$dest/zsh" "$dest/bash" "$dest/iterm2" "$dest/shell" "$dest/scripts/lib"
 
   cp "$REPO_ROOT/git/config" "$REPO_ROOT/git/ignore" "$dest/git/"
   cp "$REPO_ROOT/gh/config.yml" "$REPO_ROOT/gh/.gitignore" "$dest/gh/"
@@ -95,6 +95,7 @@ copy_repo_configs() {
   cp "$REPO_ROOT/bash/.bashrc" "$REPO_ROOT/bash/.bash_profile" "$dest/bash/"
   cp "$REPO_ROOT/iterm2/com.googlecode.iterm2.plist" "$REPO_ROOT/iterm2/.gitignore" "$dest/iterm2/"
   cp "$REPO_ROOT/shell/"*.sh "$dest/shell/"
+  cp "$REPO_ROOT/scripts/lib/links.sh" "$dest/scripts/lib/"
   cp "$REPO_ROOT/install.sh" "$REPO_ROOT/uninstall.sh" "$dest/"
   chmod +x "$dest/install.sh" "$dest/uninstall.sh"
 }
@@ -305,7 +306,44 @@ test_restore_backup_symlink_safety() {
     "Test 6: backup not written through external parent directory symlink"
 }
 
+# --- Test 7: Shared manifest consistency and stdin-piped install.sh execution ---
+test_shared_manifest_and_stdin_install() {
+  local fake_home6="$TEST_DIR/home6"
+  local fake_dotpath6="$TEST_DIR/dotpath6"
+  mkdir -p "$fake_home6"
+  copy_repo_configs "$fake_dotpath6"
+  printf 'export STDIN_SECRET=1\n' > "$fake_dotpath6/zsh/91_secret.zsh"
+
+  # Simulate curl ... | DOTPATH=... bash -s -- --links-only (where $0 is bash, not a file path).
+  run_isolated "$fake_home6" "$fake_dotpath6" bash -s -- --links-only < "$fake_dotpath6/install.sh" >/dev/null
+
+  assert_symlink_to "$fake_home6/.config/git/config" "$fake_dotpath6/git/config" \
+    "Test 7: stdin-piped install.sh links git/config via shared library"
+  assert_symlink_to "$fake_home6/.zshenv" "$fake_dotpath6/zsh/.zshenv" \
+    "Test 7: stdin-piped install.sh links ~/.zshenv via shared library"
+  assert_absent "$fake_home6/.config/zsh/91_secret.zsh" \
+    "Test 7: shared manifest excludes numbered secret files"
+
+  local manifest_check
+  # shellcheck disable=SC2016
+  manifest_check="$(
+    run_isolated "$fake_home6" "$fake_dotpath6" bash -c '
+      XDG_CONFIG_HOME="$HOME/.config"
+      . "$DOTPATH/scripts/lib/links.sh"
+      collect_managed_links "all"
+      [ "${#DOTFILES_LINK_SOURCES[@]}" -eq "${#DOTFILES_LINK_TARGETS[@]}" ] || exit 1
+      is_managed_repo_entry "git" "config" || exit 1
+      is_managed_repo_entry "zsh" "00_init.zsh" || exit 1
+      ! is_managed_repo_entry "zsh" "91_secret.zsh" || exit 1
+      ! is_managed_repo_entry "gh" "hosts.yml" || exit 1
+      printf "ok"
+    '
+  )"
+  assert_eq "ok" "$manifest_check" "Test 7: shared manifest source/target parity and entry classification"
+}
+
 test_fresh_install
 test_migration_idempotency_and_uninstall
 test_mise_uninstall
 test_restore_backup_symlink_safety
+test_shared_manifest_and_stdin_install
