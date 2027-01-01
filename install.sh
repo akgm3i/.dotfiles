@@ -235,6 +235,7 @@ backup_path_item() {
 
 migrate_legacy_dir_symlinks() {
     load_links_lib
+    refresh_managed_sources_cache
 
     local legacy_name legacy_dest
     for legacy_name in "${DOTFILES_LEGACY_CONFIG_DIRS[@]}"; do
@@ -308,14 +309,11 @@ create_symlinks() {
     old_nullglob="$(shopt -p nullglob || true)"
     shopt -s nullglob
 
-    local zlink ztarget
+    local zlink
     for zlink in "$XDG_CONFIG_HOME/zsh"/[0-9][0-9]_*.zsh; do
-        if [ -L "$zlink" ] && [ ! -e "$zlink" ]; then
-            ztarget="$(readlink "$zlink")"
-            if [[ "$ztarget" == "$DOTPATH/"* ]]; then
-                rm "$zlink"
-                log_info "Removed stale symlink: $zlink"
-            fi
+        if [ -L "$zlink" ] && [ ! -e "$zlink" ] && is_managed_zsh_module_symlink "$zlink"; then
+            rm "$zlink"
+            log_info "Removed stale symlink: $zlink"
         fi
     done
 

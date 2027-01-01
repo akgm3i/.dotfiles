@@ -180,15 +180,22 @@ test_migration_idempotency_and_uninstall() {
     "Test 2: 90_secret.zsh migrated as regular file to ~/.config/zsh/90_secret.zsh"
   assert_absent "$fake_dotpath2/zsh/90_secret.zsh" "Test 2: 90_secret.zsh removed from dotpath"
 
-  # Test 3: Idempotency & stale [0-9][0-9]_*.zsh cleanup
+  # Test 3: Idempotency & stale [0-9][0-9]_*.zsh cleanup (preserving unmanaged broken links)
   printf '# temp\n' > "$fake_dotpath2/zsh/65_temp.zsh"
   run_isolated "$fake_home2" "$fake_dotpath2" "$fake_dotpath2/install.sh" --links-only >/dev/null
   assert_symlink_to "$fake_home2/.config/zsh/65_temp.zsh" "$fake_dotpath2/zsh/65_temp.zsh" \
     "Test 3: 65_temp.zsh linked"
 
+  ln -s "$fake_dotpath2/zsh/missing_secret.zsh" "$fake_home2/.config/zsh/93_secret.zsh"
+  ln -s "$fake_dotpath2/git/missing" "$fake_home2/.config/zsh/94_local.zsh"
+
   rm "$fake_dotpath2/zsh/65_temp.zsh"
   run_isolated "$fake_home2" "$fake_dotpath2" "$fake_dotpath2/install.sh" --links-only >/dev/null
   assert_absent "$fake_home2/.config/zsh/65_temp.zsh" "Test 3: stale 65_temp.zsh symlink removed"
+  assert_symlink_to "$fake_home2/.config/zsh/93_secret.zsh" "$fake_dotpath2/zsh/missing_secret.zsh" \
+    "Test 3: broken secret symlink 93_secret.zsh preserved"
+  assert_symlink_to "$fake_home2/.config/zsh/94_local.zsh" "$fake_dotpath2/git/missing" \
+    "Test 3: broken mismatched-target symlink 94_local.zsh preserved"
 
   local backup_matches=("$fake_home2/.local/share/dotfiles"/backup_*)
   if [ -e "${backup_matches[0]}" ]; then
@@ -217,6 +224,10 @@ test_migration_idempotency_and_uninstall() {
     "Test 4: 90_secret.zsh preserved after uninstall"
   assert_symlink_to "$fake_home2/.config/zsh/79_mine.zsh" "$TEST_DIR/external_79_mine.zsh" \
     "Test 4: unmanaged zsh symlink 79_mine.zsh preserved"
+  assert_symlink_to "$fake_home2/.config/zsh/93_secret.zsh" "$fake_dotpath2/zsh/missing_secret.zsh" \
+    "Test 4: broken secret symlink 93_secret.zsh preserved after uninstall"
+  assert_symlink_to "$fake_home2/.config/zsh/94_local.zsh" "$fake_dotpath2/git/missing" \
+    "Test 4: broken mismatched-target symlink 94_local.zsh preserved after uninstall"
   assert_symlink_to "$fake_home2/.config/npm/npmrc" "$TEST_DIR/external_npmrc" \
     "Test 4: unmanaged npm/npmrc symlink preserved"
 }

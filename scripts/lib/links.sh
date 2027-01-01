@@ -34,6 +34,17 @@ collect_active_config_dirs() {
     fi
 }
 
+DOTFILES_LINK_SOURCES=()
+# shellcheck disable=SC2034
+DOTFILES_LINK_TARGETS=()
+DOTFILES_MANAGED_SOURCES_ALL=()
+
+_register_managed_link() {
+    DOTFILES_LINK_SOURCES+=("$1")
+    # shellcheck disable=SC2034
+    DOTFILES_LINK_TARGETS+=("$2")
+}
+
 # Populate parallel arrays DOTFILES_LINK_SOURCES and DOTFILES_LINK_TARGETS
 # representing managed file-level symlinks (source in $DOTPATH -> target in $HOME/$XDG_CONFIG_HOME).
 #   "current" (default): links applicable to the current OS
@@ -41,33 +52,21 @@ collect_active_config_dirs() {
 collect_managed_links() {
     local os_mode="${1:-current}"
 
-    DOTFILES_LINK_SOURCES=(
-        "$DOTPATH/git/config"
-        "$DOTPATH/git/ignore"
-        "$DOTPATH/gh/config.yml"
-        "$DOTPATH/mise/config.toml"
-        "$DOTPATH/npm/npmrc"
-        "$DOTPATH/sheldon/plugins.toml"
-        "$DOTPATH/zsh/.zshenv"
-        "$DOTPATH/zsh/.zshenv"
-        "$DOTPATH/zsh/.zshrc"
-        "$DOTPATH/bash/.bashrc"
-        "$DOTPATH/bash/.bash_profile"
-    )
+    DOTFILES_LINK_SOURCES=()
     # shellcheck disable=SC2034
-    DOTFILES_LINK_TARGETS=(
-        "$XDG_CONFIG_HOME/git/config"
-        "$XDG_CONFIG_HOME/git/ignore"
-        "$XDG_CONFIG_HOME/gh/config.yml"
-        "$XDG_CONFIG_HOME/mise/config.toml"
-        "$XDG_CONFIG_HOME/npm/npmrc"
-        "$XDG_CONFIG_HOME/sheldon/plugins.toml"
-        "$HOME/.zshenv"
-        "$XDG_CONFIG_HOME/zsh/.zshenv"
-        "$XDG_CONFIG_HOME/zsh/.zshrc"
-        "$HOME/.bashrc"
-        "$HOME/.bash_profile"
-    )
+    DOTFILES_LINK_TARGETS=()
+
+    _register_managed_link "$DOTPATH/git/config"           "$XDG_CONFIG_HOME/git/config"
+    _register_managed_link "$DOTPATH/git/ignore"           "$XDG_CONFIG_HOME/git/ignore"
+    _register_managed_link "$DOTPATH/gh/config.yml"        "$XDG_CONFIG_HOME/gh/config.yml"
+    _register_managed_link "$DOTPATH/mise/config.toml"     "$XDG_CONFIG_HOME/mise/config.toml"
+    _register_managed_link "$DOTPATH/npm/npmrc"            "$XDG_CONFIG_HOME/npm/npmrc"
+    _register_managed_link "$DOTPATH/sheldon/plugins.toml" "$XDG_CONFIG_HOME/sheldon/plugins.toml"
+    _register_managed_link "$DOTPATH/zsh/.zshenv"          "$HOME/.zshenv"
+    _register_managed_link "$DOTPATH/zsh/.zshenv"          "$XDG_CONFIG_HOME/zsh/.zshenv"
+    _register_managed_link "$DOTPATH/zsh/.zshrc"           "$XDG_CONFIG_HOME/zsh/.zshrc"
+    _register_managed_link "$DOTPATH/bash/.bashrc"         "$HOME/.bashrc"
+    _register_managed_link "$DOTPATH/bash/.bash_profile"   "$HOME/.bash_profile"
 
     local old_nullglob
     old_nullglob="$(shopt -p nullglob || true)"
@@ -79,16 +78,26 @@ collect_managed_links() {
         case "$zbase" in
             *secret*.zsh) continue ;;
         esac
-        DOTFILES_LINK_SOURCES+=("$zfile")
-        DOTFILES_LINK_TARGETS+=("$XDG_CONFIG_HOME/zsh/$zbase")
+        _register_managed_link "$zfile" "$XDG_CONFIG_HOME/zsh/$zbase"
     done
 
     eval "$old_nullglob"
 
     if [ "$os_mode" = "all" ] || [ "$(uname)" = "Darwin" ]; then
-        DOTFILES_LINK_SOURCES+=("$DOTPATH/iterm2/com.googlecode.iterm2.plist")
-        DOTFILES_LINK_TARGETS+=("$XDG_CONFIG_HOME/iterm2/com.googlecode.iterm2.plist")
+        _register_managed_link "$DOTPATH/iterm2/com.googlecode.iterm2.plist" "$XDG_CONFIG_HOME/iterm2/com.googlecode.iterm2.plist"
     fi
+}
+
+refresh_managed_sources_cache() {
+    local saved_sources=("${DOTFILES_LINK_SOURCES[@]+"${DOTFILES_LINK_SOURCES[@]}"}")
+    local saved_targets=("${DOTFILES_LINK_TARGETS[@]+"${DOTFILES_LINK_TARGETS[@]}"}")
+
+    collect_managed_links "all"
+    DOTFILES_MANAGED_SOURCES_ALL=("${DOTFILES_LINK_SOURCES[@]+"${DOTFILES_LINK_SOURCES[@]}"}")
+
+    DOTFILES_LINK_SOURCES=("${saved_sources[@]+"${saved_sources[@]}"}")
+    # shellcheck disable=SC2034
+    DOTFILES_LINK_TARGETS=("${saved_targets[@]+"${saved_targets[@]}"}")
 }
 
 is_managed_repo_entry() {
@@ -107,10 +116,13 @@ is_managed_repo_entry() {
         esac
     fi
 
+    if [ "${#DOTFILES_MANAGED_SOURCES_ALL[@]}" -eq 0 ]; then
+        refresh_managed_sources_cache
+    fi
+
     local candidate="$DOTPATH/$dir_name/$base_name"
-    collect_managed_links "all"
     local src
-    for src in "${DOTFILES_LINK_SOURCES[@]}"; do
+    for src in "${DOTFILES_MANAGED_SOURCES_ALL[@]}"; do
         if [ "$src" = "$candidate" ]; then
             return 0
         fi
@@ -174,6 +186,26 @@ is_symlink_to_source() {
     canon_actual="$(canonicalize_path "$target_full")" || return 1
     canon_expected="$(canonicalize_path "$expected_src")" || return 1
     [ "$canon_actual" = "$canon_expected" ]
+}
+
+is_managed_zsh_module_symlink() {
+    local zlink="$1"
+    [ -L "$zlink" ] || return 1
+
+    local zbase
+    zbase="$(basename "$zlink")"
+    case "$zbase" in
+        *secret*.zsh)
+            return 1
+            ;;
+        [0-9][0-9]_*.zsh)
+            is_symlink_to_source "$zlink" "$DOTPATH/zsh/$zbase"
+            return $?
+            ;;
+        *)
+            return 1
+            ;;
+    esac
 }
 
 is_symlink_to_dir() {

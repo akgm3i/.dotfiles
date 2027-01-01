@@ -92,7 +92,12 @@ remove_symlinks() {
             *secret*.zsh) continue ;;
         esac
         if [ -L "$zlink" ]; then
-            remove_managed_symlink "$zlink" "$DOTPATH/zsh/$zbase"
+            if is_managed_zsh_module_symlink "$zlink"; then
+                rm "$zlink"
+                log_info "Removed symlink: $zlink"
+            else
+                log_info "Skipping unmanaged symlink: $zlink"
+            fi
         fi
     done
 
