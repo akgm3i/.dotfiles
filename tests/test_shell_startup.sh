@@ -302,10 +302,10 @@ EOF
   local pty_modern_err="$TEST_DIR/pty_modern.err"
   local pty_modern_out="$TEST_DIR/pty_modern.out"
   # shellcheck disable=SC2016
-  run_isolated_env "$home" PATH="$mock_bin:$PATH" PTY_ERR="$pty_modern_err" PTY_OUT="$pty_modern_out" zsh -c '
+  run_isolated_env "$home" MOCK_BIN="$mock_bin" PTY_ERR="$pty_modern_err" PTY_OUT="$pty_modern_out" zsh -c '
     zmodload zsh/zpty
     zpty p_mod "PS1= PROMPT= zsh -f -is"
-    zpty -w p_mod "source \"\$HOME/.zshenv\"; source \"\$DOTPATH/zsh/20_keybinds.zsh\" 2>\"\$PTY_ERR\"; print -r -- \"\${FZF_ZSH_INTEGRATION_LOADED:-no}|\$(bindkey -M viins \"^R\")\" >\"\$PTY_OUT\"; exit"
+    zpty -w p_mod "source \"\$HOME/.zshenv\"; PATH=\"\$MOCK_BIN:\$PATH\"; rehash; source \"\$DOTPATH/zsh/20_keybinds.zsh\" 2>\"\$PTY_ERR\"; print -r -- \"\${FZF_ZSH_INTEGRATION_LOADED:-no}|\$(bindkey -M viins \"^R\")\" >\"\$PTY_OUT\"; exit"
     while zpty -r p_mod _line; do :; done
     zpty -d p_mod 2>/dev/null || true
   '
@@ -326,10 +326,10 @@ EOF
     assert_eq "" "$(cat "$real_nontty_err")" "non-TTY zsh -ic with real fzf emits no stderr"
 
     # shellcheck disable=SC2016
-    run_isolated_env "$home" PATH="$real_fzf_dir:$PATH" PTY_ERR="$real_pty_err" PTY_OUT="$real_pty_out" zsh -c '
+    run_isolated_env "$home" REAL_FZF_DIR="$real_fzf_dir" PTY_ERR="$real_pty_err" PTY_OUT="$real_pty_out" zsh -c '
       zmodload zsh/zpty
       zpty p_real "PS1= PROMPT= zsh -f -is"
-      zpty -w p_real "source \"\$HOME/.zshenv\"; source \"\$DOTPATH/zsh/20_keybinds.zsh\" 2>\"\$PTY_ERR\"; print -r -- \"\$(bindkey -M viins \"^R\")|\$(bindkey -M viins \"^T\")|\$(bindkey \"^I\")\" >\"\$PTY_OUT\"; exit"
+      zpty -w p_real "source \"\$HOME/.zshenv\"; PATH=\"\$REAL_FZF_DIR:\$PATH\"; rehash; source \"\$DOTPATH/zsh/20_keybinds.zsh\" 2>\"\$PTY_ERR\"; print -r -- \"\$(bindkey -M viins \"^R\")|\$(bindkey -M viins \"^T\")|\$(bindkey \"^I\")\" >\"\$PTY_OUT\"; exit"
       while zpty -r p_real _line; do :; done
       zpty -d p_real 2>/dev/null || true
     '
@@ -355,10 +355,10 @@ EOF
   local pty_fb_err="$TEST_DIR/pty_fb.err"
   local pty_fb_out="$TEST_DIR/pty_fb.out"
   # shellcheck disable=SC2016
-  run_isolated_env "$home" PATH="$mock_bin:$PATH" PTY_ERR="$pty_fb_err" PTY_OUT="$pty_fb_out" zsh -c '
+  run_isolated_env "$home" MOCK_BIN="$mock_bin" PTY_ERR="$pty_fb_err" PTY_OUT="$pty_fb_out" zsh -c '
     zmodload zsh/zpty
     zpty p_fb "PS1= PROMPT= zsh -f -is"
-    zpty -w p_fb "source \"\$HOME/.zshenv\"; source \"\$DOTPATH/zsh/20_keybinds.zsh\" 2>\"\$PTY_ERR\"; print -s \"git status -sb\"; BUFFER=\"draft command\"; CURSOR=5; MOCK_FZF_MODE=cancel _fuzzy-select-history; cbuf=\"\$BUFFER:\$CURSOR\"; MOCK_FZF_MODE=select _fuzzy-select-history; sbuf=\"\$BUFFER:\$CURSOR\"; print -r -- \"\$cbuf|\$sbuf\" >\"\$PTY_OUT\"; exit"
+    zpty -w p_fb "source \"\$HOME/.zshenv\"; PATH=\"\$MOCK_BIN:\$PATH\"; rehash; source \"\$DOTPATH/zsh/20_keybinds.zsh\" 2>\"\$PTY_ERR\"; print -s \"git status -sb\"; BUFFER=\"draft command\"; CURSOR=5; MOCK_FZF_MODE=cancel _fuzzy-select-history; cbuf=\"\$BUFFER:\$CURSOR\"; MOCK_FZF_MODE=select _fuzzy-select-history; sbuf=\"\$BUFFER:\$CURSOR\"; print -r -- \"\$cbuf|\$sbuf\" >\"\$PTY_OUT\"; exit"
     while zpty -r p_fb _line; do :; done
     zpty -d p_fb 2>/dev/null || true
   '
@@ -381,8 +381,9 @@ EOF
   local cdrepo_out
   # shellcheck disable=SC2016
   cdrepo_out="$(
-    run_isolated_env "$home" PATH="$mock_bin:$PATH" zsh -c \
-      'source "$DOTPATH/zsh/80_custom.zsh"
+    run_isolated_env "$home" MOCK_BIN="$mock_bin" zsh -c \
+      'PATH="$MOCK_BIN:$PATH"; rehash
+       source "$DOTPATH/zsh/80_custom.zsh"
        cd "$HOME"
        if MOCK_FZF_MODE=cancel cdrepo; then cancel_rc=0; else cancel_rc=$?; fi
        cancel_pwd="$(pwd -P)"
