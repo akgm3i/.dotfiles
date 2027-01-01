@@ -168,12 +168,18 @@ Bash は `sheldon` を必要としないシンプルなスタンドアロン構�
 
 ## テスト
 
-`./tests/run.sh` で構文検証・ShellCheck（導入済み環境または `--require-shellcheck` 指定時）・全テストスイートを一括実行できる。個別のテストやドキュメント同期検証も単体実行可能。
+`./tests/run.sh` で構文検証・ShellCheck（導入済み環境または `--require-shellcheck` 指定時）・全テストスイートを一括実行できる。自動収集の対象範囲は以下の通り。
+
+- **POSIX `sh`（`sh -n` + ShellCheck）**: `shell/*.sh`
+- **Bash（`bash -n` + ShellCheck）**: `install.sh`, `uninstall.sh`, `bash/.bashrc`, `bash/.bash_profile`, `bash/*.bash`, および `scripts/`・`tests/` 配下の全 `*.sh`（`tests/fixtures/*` を除く）
+- **Zsh（`zsh -n`）**: `zsh/.zshenv`, `zsh/.zshrc`, `zsh/*.zsh`（`*secret*.zsh` を除く）, `bin/motd`
+- **テストスイート実行**: `tests/test_*.sh`（個別のテストやドキュメント同期検証も単体実行可能）
 
 ```bash
 ./tests/run.sh
 ./tests/test_shell_startup.sh
 ./tests/test_install_symlinks.sh
 ./tests/test_update_script.sh
+./tests/test_runner.sh
 ./scripts/update_zsh_docs.sh --check
 ```
