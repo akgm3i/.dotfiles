@@ -107,8 +107,10 @@
 
     _refresh_apt_cache() {
         local cache_file="$1" updates first_line num_u="" num_s=""
-        updates=$(/usr/lib/update-notifier/apt-check 2>&1) || return 1
-        first_line="${${(@f)updates}[1]:-}"
+        local apt_check_bin="${MOTD_APT_CHECK_BIN:-/usr/lib/update-notifier/apt-check}"
+        updates=$("$apt_check_bin" 2>&1) || return 1
+        first_line="${updates%%$'\n'*}"
+        first_line="${first_line%$'\r'}"
         [[ "$first_line" == *";"* ]] || return 1
         num_u="${first_line%%;*}"
         num_s="${${first_line#*;}%%;*}"
@@ -213,7 +215,8 @@
     }
 
     _get_pkg_info() {
-        if [[ "$OSTYPE" == linux* ]] && [[ -x /usr/lib/update-notifier/apt-check ]]; then
+        local apt_check_bin="${MOTD_APT_CHECK_BIN:-/usr/lib/update-notifier/apt-check}"
+        if [[ ( "$OSTYPE" == linux* || -n "${MOTD_APT_CHECK_BIN:-}" ) && -x "$apt_check_bin" ]]; then
             local cache_file="${motd_cache_dir}/apt_status"
             if [[ -r "$cache_file" ]]; then
                 local num_updates="" num_security=""

@@ -683,6 +683,44 @@ EOF
   run_isolated_env "$home" PATH="$home/bin:$PATH" MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
   assert_eq "$(printf '2\n1')" "$(cat "$home/.cache/motd/mise_status")" \
     "motd updates expired mise cache when refresh succeeds"
+
+  # Verify apt-check parsing across single-line (no newline), trailing newline, and multi-line stderr outputs.
+  local mock_apt="$home/bin/mock-apt-check"
+  cat > "$mock_apt" <<'EOF'
+#!/usr/bin/env sh
+case "${MOCK_APT_CASE:-}" in
+  zero)      printf '0;0' >&2 ;;
+  single)    printf '12;3' >&2 ;;
+  newline)   printf '12;3\n' >&2 ;;
+  multiline) printf '15;4\nextra diagnostic line\n' >&2 ;;
+esac
+EOF
+  chmod +x "$mock_apt"
+
+  rm -f "$home/.cache/motd/apt_status"
+  run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOCK_APT_CASE=zero MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '0\n0')" "$(cat "$home/.cache/motd/apt_status")" \
+    "motd caches 0;0 single-line apt-check output without trailing newline"
+
+  touch -t 202001010000 "$home/.cache/motd/apt_status"
+  run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOCK_APT_CASE=single MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '12\n3')" "$(cat "$home/.cache/motd/apt_status")" \
+    "motd caches 12;3 single-line apt-check output without trailing newline"
+
+  local apt_render_out
+  apt_render_out="$(run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOTD_NO_ASYNC=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
+  assert_contains "$apt_render_out" "12 updates, 3 security updates" \
+    "motd renders cached apt-check update and security counts"
+
+  touch -t 202001010000 "$home/.cache/motd/apt_status"
+  run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOCK_APT_CASE=newline MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '12\n3')" "$(cat "$home/.cache/motd/apt_status")" \
+    "motd caches 12;3 apt-check output with trailing newline"
+
+  touch -t 202001010000 "$home/.cache/motd/apt_status"
+  run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOCK_APT_CASE=multiline MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '15\n4')" "$(cat "$home/.cache/motd/apt_status")" \
+    "motd caches first line of multi-line apt-check output"
 }
 
 test_git_config_credential_helper() {
