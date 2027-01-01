@@ -204,8 +204,8 @@ test_zsh_startup() {
   assert_eq "C" "$lang_c" "zsh preserves explicit LANG=C"
   assert_eq "POSIX" "$lang_posix" "zsh preserves explicit LANG=POSIX"
 
-  # Verify is_wsl detection from zsh/10_util.zsh.
-  local wsl_true wsl_false
+  # Verify is_wsl and builtin OSTYPE helpers from zsh/10_util.zsh without external uname.
+  local wsl_true util_builtin_out
   # shellcheck disable=SC2016
   wsl_true="$(
     run_isolated_env "$home" WSL_DISTRO_NAME=Ubuntu zsh -c \
@@ -213,7 +213,23 @@ test_zsh_startup() {
   )"
   assert_eq "yes" "$wsl_true" "zsh is_wsl returns true when WSL_DISTRO_NAME is set"
 
+  # shellcheck disable=SC2016
+  util_builtin_out="$(
+    run_isolated_env "$home" zsh -c \
+      'source "$DOTPATH/zsh/10_util.zsh"
+       PATH=""
+       OSTYPE="darwin24.0"
+       d_res="$(get_os):$(is_osx && printf y || printf n):$(is_linux && printf y || printf n)"
+       OSTYPE="linux-gnu"
+       l_res="$(get_os):$(is_osx && printf y || printf n):$(is_linux && printf y || printf n)"
+       h_res="$(has print && printf y || printf n):$(has __no_such_cmd__ && printf y || printf n)"
+       printf "%s|%s|%s" "$d_res" "$l_res" "$h_res"'
+  )"
+  assert_eq "osx:y:n|linux:n:y|y:n" "$util_builtin_out" \
+    "zsh 10_util.zsh resolves OS and commands via builtins without external uname"
+
   if [ ! -r /proc/sys/fs/binfmt_misc/WSLInterop ]; then
+    local wsl_false
     # shellcheck disable=SC2016
     wsl_false="$(
       run_isolated_env "$home" zsh -c \
@@ -608,6 +624,31 @@ test_motd_smoke() {
   output="$(run_isolated_env "$home" MOTD_NO_ASYNC=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
   assert_contains "$output" "User" "motd outputs User label"
   assert_contains "$output" "OS" "motd outputs OS label"
+  assert_contains "$output" "Disk (/)" "motd outputs Disk (/) label"
+
+  # Small terminal panes must short-circuit upfront without spawning external commands.
+  local probe_marker="$TEST_DIR/motd_probe_ran"
+  cat > "$home/bin/uname" <<EOF
+#!/usr/bin/env sh
+: > "$probe_marker"
+exit 0
+EOF
+  chmod +x "$home/bin/uname"
+  local tiny_output
+  tiny_output="$(run_isolated_env "$home" PATH="$home/bin:$PATH" MOTD_NO_ASYNC=1 LINES=6 COLUMNS=80 zsh "$REPO_ROOT/bin/motd")"
+  assert_eq "" "$tiny_output" "motd produces empty output when terminal height is too small"
+  assert_eq "no" "$( [ -e "$probe_marker" ] && printf yes || printf no )" \
+    "motd short-circuits small terminals before spawning external system commands"
+  rm -f "$home/bin/uname" "$probe_marker"
+
+  # motd must render Disk (/) and OS info using Zsh builtins even without awk or cat.
+  printf '#!/usr/bin/env sh\nexit 1\n' > "$home/bin/awk"
+  printf '#!/usr/bin/env sh\nexit 1\n' > "$home/bin/cat"
+  chmod +x "$home/bin/awk" "$home/bin/cat"
+  local no_awk_output
+  no_awk_output="$(run_isolated_env "$home" PATH="$home/bin:$PATH" MOTD_NO_ASYNC=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
+  assert_contains "$no_awk_output" "Disk (/)" "motd renders Disk (/) without external awk or cat"
+  rm -f "$home/bin/awk" "$home/bin/cat"
 
   wsl_output="$(run_isolated_env "$home" MOTD_NO_ASYNC=1 WSL_DISTRO_NAME=Ubuntu LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
   assert_contains "$wsl_output" "(WSL)" "motd appends (WSL) when WSL_DISTRO_NAME is set"
@@ -643,6 +684,44 @@ EOF
   run_isolated_env "$home" PATH="$home/bin:$PATH" MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
   assert_eq "$(printf '2\n1')" "$(cat "$home/.cache/motd/mise_status")" \
     "motd updates expired mise cache when refresh succeeds"
+
+  # Verify apt-check parsing across single-line (no newline), trailing newline, and multi-line stderr outputs.
+  local mock_apt="$home/bin/mock-apt-check"
+  cat > "$mock_apt" <<'EOF'
+#!/usr/bin/env sh
+case "${MOCK_APT_CASE:-}" in
+  zero)      printf '0;0' >&2 ;;
+  single)    printf '12;3' >&2 ;;
+  newline)   printf '12;3\n' >&2 ;;
+  multiline) printf '15;4\nextra diagnostic line\n' >&2 ;;
+esac
+EOF
+  chmod +x "$mock_apt"
+
+  rm -f "$home/.cache/motd/apt_status"
+  run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOCK_APT_CASE=zero MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '0\n0')" "$(cat "$home/.cache/motd/apt_status")" \
+    "motd caches 0;0 single-line apt-check output without trailing newline"
+
+  touch -t 202001010000 "$home/.cache/motd/apt_status"
+  run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOCK_APT_CASE=single MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '12\n3')" "$(cat "$home/.cache/motd/apt_status")" \
+    "motd caches 12;3 single-line apt-check output without trailing newline"
+
+  local apt_render_out
+  apt_render_out="$(run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOTD_NO_ASYNC=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd")"
+  assert_contains "$apt_render_out" "12 updates, 3 security updates" \
+    "motd renders cached apt-check update and security counts"
+
+  touch -t 202001010000 "$home/.cache/motd/apt_status"
+  run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOCK_APT_CASE=newline MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '12\n3')" "$(cat "$home/.cache/motd/apt_status")" \
+    "motd caches 12;3 apt-check output with trailing newline"
+
+  touch -t 202001010000 "$home/.cache/motd/apt_status"
+  run_isolated_env "$home" MOTD_APT_CHECK_BIN="$mock_apt" MOCK_APT_CASE=multiline MOTD_NO_ASYNC=1 MOTD_SYNC_REFRESH=1 LINES=50 COLUMNS=120 zsh "$REPO_ROOT/bin/motd" >/dev/null
+  assert_eq "$(printf '15\n4')" "$(cat "$home/.cache/motd/apt_status")" \
+    "motd caches first line of multi-line apt-check output"
 }
 
 test_git_config_credential_helper() {

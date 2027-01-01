@@ -22,8 +22,11 @@ _fuzzy-select-history() {
         return
     fi
 
-    local selected
-    if selected="$(fc -l -n -r 1 2>/dev/null | awk '!seen[$0]++' | fzf --query "$LBUFFER")"; then
+    local raw_hist selected
+    local -aU hist_lines=()
+    raw_hist="$(fc -l -n -r 1 2>/dev/null)"
+    [[ -n "$raw_hist" ]] && hist_lines=("${(@f)raw_hist}")
+    if selected="$({ (( ${#hist_lines} )) && print -rl -- "${hist_lines[@]}"; } | fzf --query "$LBUFFER")"; then
         BUFFER="$selected"
         CURSOR=$#BUFFER
     fi
