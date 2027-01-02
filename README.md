@@ -48,6 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/akgm3i/.dotfiles/master/install.sh 
     *   設定ファイルへのシンボリックリンクを `$XDG_CONFIG_HOME` や `$HOME` 配下にファイル単位で作成する。
     *   従来のディレクトリ単位のシンボリックリンクが存在する場合は自動的にファイル単位へマイグレーションし、`gh/hosts.yml` や `*secret*.zsh` などのローカル認証・秘密ファイルは Git 管理外のまま保持する。
     *   既存のファイル等と衝突する場合は、`$XDG_DATA_HOME/dotfiles/backup_YYYYMMDDHHMMSS/` 以下にバックアップする。
+    *   macOS 環境では iTerm2 の設定参照先を `$XDG_CONFIG_HOME/iterm2` に設定し、終了時の自動上書きを防ぐため保存モードを手動（`Manually`）に設定する。
     *   `./install.sh --links-only` でシンボリックリンクの作成のみを再実行できる。
 
 4.  `mise` によるツール導入:

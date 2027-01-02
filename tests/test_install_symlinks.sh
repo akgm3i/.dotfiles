@@ -353,8 +353,55 @@ test_shared_manifest_and_stdin_install() {
   assert_eq "ok" "$manifest_check" "Test 7: shared manifest source/target parity and entry classification"
 }
 
+# --- Test 8: macOS iTerm2 defaults configure custom folder and manual save mode ---
+test_macos_iterm2_defaults() {
+  local fake_home7="$TEST_DIR/home7"
+  local fake_dotpath7="$TEST_DIR/dotpath7"
+  local mock_bin7="$TEST_DIR/mock_bin7"
+  local defaults_log7="$TEST_DIR/defaults7.log"
+  mkdir -p "$fake_home7" "$mock_bin7"
+  copy_repo_configs "$fake_dotpath7"
+
+  cat > "$mock_bin7/uname" <<'EOF'
+#!/usr/bin/env bash
+printf 'Darwin\n'
+EOF
+  cat > "$mock_bin7/defaults" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$DEFAULTS_LOG"
+EOF
+  chmod +x "$mock_bin7/uname" "$mock_bin7/defaults"
+
+  env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_RUNTIME_DIR \
+    HOME="$fake_home7" DOTPATH="$fake_dotpath7" DOTFILES_SKIP_MACOS_DEFAULTS=1 \
+    DEFAULTS_LOG="$defaults_log7" PATH="$mock_bin7:$PATH" \
+    "$fake_dotpath7/install.sh" --links-only >/dev/null
+
+  assert_symlink_to "$fake_home7/.config/iterm2/com.googlecode.iterm2.plist" \
+    "$fake_dotpath7/iterm2/com.googlecode.iterm2.plist" \
+    "Test 8: Darwin install links iTerm2 plist into ~/.config/iterm2"
+  assert_absent "$defaults_log7" "Test 8: DOTFILES_SKIP_MACOS_DEFAULTS=1 skips defaults write"
+
+  env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_RUNTIME_DIR \
+    -u DOTFILES_SKIP_MACOS_DEFAULTS \
+    HOME="$fake_home7" DOTPATH="$fake_dotpath7" \
+    DEFAULTS_LOG="$defaults_log7" PATH="$mock_bin7:$PATH" \
+    "$fake_dotpath7/install.sh" --links-only >/dev/null
+
+  local expected_defaults
+  expected_defaults="$(printf '%s\n' \
+    "write com.googlecode.iterm2 PrefsCustomFolder -string $fake_home7/.config/iterm2" \
+    "write com.googlecode.iterm2 LoadPrefsFromCustomFolder -bool true" \
+    "write com.googlecode.iterm2 NoSyncNeverRemindPrefsChangesLostForFile -bool true" \
+    "write com.googlecode.iterm2 NoSyncNeverRemindPrefsChangesLostForFile_selection -int 1")"
+
+  assert_regular_file_contains "$defaults_log7" "$expected_defaults" \
+    "Test 8: Darwin install configures iTerm2 custom folder and manual save mode"
+}
+
 test_fresh_install
 test_migration_idempotency_and_uninstall
 test_mise_uninstall
 test_restore_backup_symlink_safety
 test_shared_manifest_and_stdin_install
+test_macos_iterm2_defaults
