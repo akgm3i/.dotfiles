@@ -348,6 +348,10 @@ create_symlinks() {
     if [ "$(uname)" = "Darwin" ] && [ "${DOTFILES_SKIP_MACOS_DEFAULTS:-0}" != "1" ] && has defaults; then
         defaults write com.googlecode.iterm2 PrefsCustomFolder -string "$XDG_CONFIG_HOME/iterm2"
         defaults write com.googlecode.iterm2 LoadPrefsFromCustomFolder -bool true
+        # Configure "Save changes: Manually" (1) so quitting iTerm2 does not overwrite
+        # the tracked plist symlink with host-specific runtime paths.
+        defaults write com.googlecode.iterm2 NoSyncNeverRemindPrefsChangesLostForFile -bool true
+        defaults write com.googlecode.iterm2 NoSyncNeverRemindPrefsChangesLostForFile_selection -int 1
     fi
 }
 
